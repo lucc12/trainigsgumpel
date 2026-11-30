@@ -308,7 +308,15 @@ textarea.input { min-height: 72px; resize: vertical; }
 .mini-btn[disabled] { opacity: .3; pointer-events: none; }
 
 /* Fortschritt */
-.chart { width: 100%; display: block; overflow: visible; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.chart .wk-bar { fill: var(--faint); }
+.chart .wk-bar.sel { fill: var(--fg-2); }
+.chart .wk-bar.cur { fill: var(--accent); }
+.chart .wk-hit { fill: transparent; cursor: pointer; }
+.chart .wk-base { stroke: var(--line-strong); stroke-width: 1; }
+.chart .wk-target { stroke: var(--fg-2); stroke-width: 1; stroke-dasharray: 3 4; }
+.chart .wk-val { fill: var(--fg); font-size: 12px; font-weight: 700; font-family: var(--font-body); font-variant-numeric: tabular-nums; }
+.chart .tick-cur { fill: var(--accent); font-weight: 700; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .tick { fill: var(--muted); font-size: 11px; font-family: var(--font-body); font-variant-numeric: tabular-nums; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }

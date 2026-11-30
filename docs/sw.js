@@ -1,6 +1,6 @@
 /* Offline-Cache für TrainigsGumpel. Eigene Dateien: erst Netz (damit Updates ankommen), nach 2,5 s oder offline der Cache.
    Schriften von Google: einmal laden, dann aus dem Cache. Die Version setzt bauen.py automatisch. */
-const CACHE = 'tg-c83fae59fe';
+const CACHE = 'tg-0b443f1893';
 const SHELL = ['./', 'index.html', 'app.js', 'daten.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', event => {
@@ -24,7 +24,8 @@ function networkFirst(req) {
     let settled = false;
     const finish = res => { if (!settled && res) { settled = true; resolve(res); } };
     const timer = setTimeout(() => { fromCache(req).then(finish); }, 2500);
-    fetch(req)
+    // no-cache: am HTTP-Zwischenspeicher vorbei bei GitHub nachfragen, damit Updates sofort ankommen
+    fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then(res => {
         if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
         clearTimeout(timer);

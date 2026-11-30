@@ -86,7 +86,7 @@
     + '<circle cx="256" cy="256" r="22" style="fill:var(--bg)"/>'
     + '<rect x="112" y="196" width="96" height="30" style="fill:var(--bg)"/><rect x="145" y="196" width="30" height="122" style="fill:var(--bg)"/>'
     + '<path d="M389.6 230.3 A40 40 0 1 0 399 256 H361" style="fill:none;stroke:var(--bg);stroke-width:30"/></svg>';
-  const APP_VERSION = '1.1';
+  const APP_VERSION = '1.2';
   const IS_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
   const DEVICES = ['Laufband', 'Fahrrad', 'Crosstrainer', 'Stepper', 'Rudergerät'];
 
@@ -558,6 +558,8 @@
         <div class="kpi"><span>Volumen</span><b>${nf(Math.round(volW))}</b><small>kg</small></div>
       </div></section>`);
 
+    out.push(weekChartSection());
+
     const prs = stats().prs.slice(0, 5);
     if (prs.length) {
       out.push(`<section class="section"><div class="sec-head"><p class="eyebrow">Letzte Rekorde</p><button class="link-btn" type="button" data-act="go" data-r="fortschritt">Fortschritt</button></div>
@@ -570,6 +572,85 @@
     }
     return out.join('');
   }
+  /* Wochen-Graph auf der Startseite: Volumen, Sätze oder Einheiten je Kalenderwoche */
+  function weekSeries(n) {
+    const t = today();
+    const mon0 = addDays(t, -wdIdx(t));
+    const res = [];
+    for (let k = n - 1; k >= 0; k--) {
+      const mon = addDays(mon0, -7 * k);
+      let vol = 0, sets = 0, cnt = 0;
+      for (let i = 0; i < 7; i++) {
+        const s = S.sessions[addDays(mon, i)];
+        if (!s) continue;
+        const tot = sessionTotals(s);
+        if (tot.sets) { cnt++; sets += tot.sets; vol += tot.vol; }
+      }
+      res.push({ mon, kw: isoWeek(mon), vol: Math.round(vol), sets, cnt, cur: k === 0 });
+    }
+    return res;
+  }
+  function weekBarsSvg(weeks, m, planned, sel) {
+    const view = $('#view');
+    const cs = view ? getComputedStyle(view) : null;
+    const W = Math.round(Math.max(260, Math.min(540, view ? view.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 26 : 320)));
+    const H = 156, L = 38, R = 8, T = 20, B = 22;
+    const tons = m === 'vol' && Math.max(...weeks.map(w => w.vol)) >= 1000;
+    const val = w => m === 'vol' ? (tons ? w.vol / 1000 : w.vol) : w[m];
+    let max = Math.max(...weeks.map(val), m === 'cnt' ? planned : 0);
+    if (!max) max = 1;
+    const raw = max / 3;
+    const p10 = Math.pow(10, Math.floor(Math.log10(raw)));
+    const mm = raw / p10;
+    let step = (mm <= 1 ? 1 : mm <= 2 ? 2 : mm <= 2.5 ? 2.5 : mm <= 5 ? 5 : 10) * p10;
+    if (m !== 'vol' || !tons) step = Math.max(1, Math.round(step));
+    const yMax = Math.ceil(max / step) * step;
+    const y = v => T + (1 - v / yMax) * (H - T - B);
+    const n = weeks.length, slot = (W - L - R) / n, bw = Math.max(6, Math.min(24, slot - 6));
+    const lab = v => `${nf(v, 1)}${tons && v ? ' t' : ''}`;
+    const parts = [];
+    for (let v = step; v <= yMax + step / 2; v += step) {
+      parts.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="tick" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(lab(v))}</text>`);
+    }
+    parts.push(`<text class="tick" x="${L - 6}" y="${(y(0) + 4).toFixed(1)}" text-anchor="end">0</text>`);
+    if (m === 'cnt' && planned) {
+      const yy = y(planned).toFixed(1);
+      parts.push(`<line class="wk-target" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="tick" x="${W - R}" y="${(y(planned) - 5).toFixed(1)}" text-anchor="end">Plan ${planned}</text>`);
+    }
+    weeks.forEach((w, i) => {
+      const v = val(w);
+      const x = L + slot * i + (slot - bw) / 2;
+      const y0 = y(0), yt = y(v), h = y0 - yt;
+      const cls = `wk-bar${w.cur ? ' cur' : ''}${i === sel && !w.cur ? ' sel' : ''}`;
+      if (v > 0) {
+        const r = Math.min(4, h, bw / 2);
+        parts.push(`<path class="${cls}" d="M${x.toFixed(1)} ${y0.toFixed(1)}V${(yt + r).toFixed(1)}Q${x.toFixed(1)} ${yt.toFixed(1)} ${(x + r).toFixed(1)} ${yt.toFixed(1)}H${(x + bw - r).toFixed(1)}Q${(x + bw).toFixed(1)} ${yt.toFixed(1)} ${(x + bw).toFixed(1)} ${(yt + r).toFixed(1)}V${y0.toFixed(1)}Z"/>`);
+      }
+      if (i === sel && v > 0) parts.push(`<text class="wk-val" x="${(x + bw / 2).toFixed(1)}" y="${(yt - 6).toFixed(1)}" text-anchor="middle">${esc(lab(v))}</text>`);
+      if ((n - 1 - i) % 2 === 0) parts.push(`<text class="tick${w.cur ? ' tick-cur' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${w.kw}</text>`);
+      parts.push(`<rect class="wk-hit" data-act="homeWeek" data-i="${i}" x="${(L + slot * i).toFixed(1)}" y="${T - 14}" width="${slot.toFixed(1)}" height="${(H - T + 14).toFixed(1)}"><title>KW ${w.kw}: ${esc(m === 'vol' ? nf(w.vol) + ' kg' : m === 'sets' ? w.sets + ' Sätze' : w.cnt + ' Einheiten')}</title></rect>`);
+    });
+    parts.push(`<line class="wk-base" x1="${L}" x2="${W - R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>`);
+    const curW = weeks[weeks.length - 1];
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(`${HOME_METRICS.find(x => x[0] === m)[1]} pro Kalenderwoche, letzte ${n} Wochen. Diese Woche (KW ${curW.kw}): ${lab(val(curW))}`)}">${parts.join('')}</svg>`;
+  }
+  const HOME_METRICS = [['vol', 'Volumen'], ['sets', 'Sätze'], ['cnt', 'Einheiten']];
+  function weekChartSection() {
+    const weeks = weekSeries(12);
+    const m = ui.homeMetric || 'vol';
+    const planned = S.plan.filter(d => !d.rest && d.items.length).length;
+    const sel = ui.homeWeek != null && weeks[ui.homeWeek] ? ui.homeWeek : weeks.length - 1;
+    const w = weeks[sel];
+    const any = weeks.some(x => x.cnt);
+    const detail = any
+      ? `KW ${w.kw}${w.cur ? ' (diese Woche)' : ''}: <b style="color:var(--fg)">${nf(w.vol)} kg</b> Volumen · ${w.sets} Sätze · ${w.cnt} von ${planned} Einheiten`
+      : 'Noch keine Trainings. Mit jedem Training wächst hier der Balken deiner Woche.';
+    return `<section class="section"><div class="sec-head"><p class="eyebrow">Letzte 12 Wochen</p><span class="small muted">Kalenderwoche antippen</span></div>
+      <div class="seg" role="group" aria-label="Kennzahl">${HOME_METRICS.map(([k, l]) => `<button type="button" data-act="homeMetric" data-v="${k}" aria-pressed="${m === k}">${l}</button>`).join('')}</div>
+      <div class="card" style="padding:14px 12px 12px;gap:8px">${weekBarsSvg(weeks, m, planned, sel)}
+        <p class="hint small num">${detail}</p></div></section>`;
+  }
+
   function prRow(pr) {
     const ex = exById(pr.exId);
     return `<button type="button" class="list-row" data-act="progShow" data-id="${esc(pr.exId)}">
@@ -937,7 +1018,7 @@
   function chartSvg(points, { unit = 'kg', alt = false, id = 'c' } = {}) {
     const view = $('#view');
     const cs = view ? getComputedStyle(view) : null;
-    const W = Math.round(Math.max(280, Math.min(560, view ? view.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) : 360)));
+    const W = Math.round(Math.max(260, Math.min(540, view ? view.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 26 : 330)));
     const H = 200, L = 38, R = 58, T = 14, B = 26;
     const vals = points.map(p => p.v);
     let lo = Math.min(...vals), hi = Math.max(...vals);
@@ -1465,6 +1546,8 @@
         commit([STAMM]); closeSheet(); render();
       });
     },
+    homeMetric: d => { ui.homeMetric = d.v; render(); },
+    homeWeek: d => { ui.homeWeek = Number(d.i); render(); },
     progShow: d => { ui.prog.exId = d.id; if (route() !== 'fortschritt') go('fortschritt'); else { render(); window.scrollTo({ top: 0 }); } },
     progMetric: d => { ui.prog.metric = d.v; render(); },
     progRange: d => { ui.prog.range = d.v; render(); },
@@ -1624,7 +1707,14 @@
     // Offline-Modus nur in der gebauten Web-App (die hat ein Manifest), nicht in der Vorschau
     if ('serviceWorker' in navigator && document.querySelector('link[rel="manifest"]') &&
       (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
+      const hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Offline-Cache weiter */ });
+      // Neue Version installiert: einmal neu laden, aber nie mitten im Training
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController) return;
+        if (route() === 'training') toast('Update geladen. Es ist nach dem Training aktiv.');
+        else location.reload();
+      });
     }
   }
   loadLocal();

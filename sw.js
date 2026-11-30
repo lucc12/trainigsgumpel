@@ -24,7 +24,8 @@ function networkFirst(req) {
     let settled = false;
     const finish = res => { if (!settled && res) { settled = true; resolve(res); } };
     const timer = setTimeout(() => { fromCache(req).then(finish); }, 2500);
-    fetch(req)
+    // no-cache: am HTTP-Zwischenspeicher vorbei bei GitHub nachfragen, damit Updates sofort ankommen
+    fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then(res => {
         if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
         clearTimeout(timer);
