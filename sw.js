@@ -1,7 +1,7 @@
 /* Offline-Cache für TrainigsGumpel. Eigene Dateien: erst Netz (damit Updates ankommen), nach 2,5 s oder offline der Cache.
    Schriften von Google: einmal laden, dann aus dem Cache. Die Version setzt bauen.py automatisch. */
 const CACHE = 'tg-__VERSION__';
-const SHELL = ['./', 'index.html', 'app.js', 'daten.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const SHELL = ['./', 'index.html', 'app.js', 'daten.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -86,13 +86,9 @@
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8h.01"/>'
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
-  /* Logo: gelbe Hantelscheibe von vorn, „T“ und „G“ links und rechts der Bohrung (gleiche Geometrie wie icon.svg) */
-  const MARK = '<svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="236" style="fill:var(--accent)"/>'
-    + '<circle cx="256" cy="256" r="206" style="fill:none;stroke:var(--bg);stroke-opacity:.3;stroke-width:10"/>'
-    + '<circle cx="256" cy="256" r="22" style="fill:var(--bg)"/>'
-    + '<rect x="112" y="196" width="96" height="30" style="fill:var(--bg)"/><rect x="145" y="196" width="30" height="122" style="fill:var(--bg)"/>'
-    + '<path d="M389.6 230.3 A40 40 0 1 0 399 256 H361" style="fill:none;stroke:var(--bg);stroke-width:30"/></svg>';
-  const APP_VERSION = '1.4';
+  /* Logo von Lucas (logo.webp, daraus icon-192.png usw.) */
+  const MARK = '<img class="mark" src="icon-192.png" alt="" width="34" height="34">';
+  const APP_VERSION = '1.5';
   const IS_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
   const DEVICES = ['Laufband', 'Fahrrad', 'Crosstrainer', 'Stepper', 'Rudergerät'];
 

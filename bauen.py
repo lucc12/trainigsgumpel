@@ -11,7 +11,7 @@ import shutil
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, "docs")
-COPY = ["app.js", "daten.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]
+COPY = ["app.js", "daten.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]
 
 HEAD = (
     '<!doctype html><html lang="de"><head><meta charset="utf-8">'
@@ -23,7 +23,7 @@ HEAD = (
     '<meta name="apple-mobile-web-app-title" content="TrainigsGumpel">'
     '<link rel="manifest" href="manifest.webmanifest">'
     '<link rel="apple-touch-icon" href="apple-touch-icon.png">'
-    '<link rel="icon" href="icon.svg" type="image/svg+xml">'
+    '<link rel="icon" href="icon-192.png" type="image/png">'
     "<style>:root{color-scheme:dark;padding-top:env(safe-area-inset-top,0px);"
     "padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}"
     "img{max-width:100%}[hidden]{display:none!important}</style>"
