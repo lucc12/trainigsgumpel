@@ -3,6 +3,13 @@
    Spalten: Übung, Muskelgruppe, Equipment, Standard-Sätze, Standard-Wdh. */
 window.TG_VORLAGE = {
   quelle: 'Excel-Trainingsplan vom Kumpel',
+  /* Spotify: clientId aus dem Spotify-Developer-Dashboard (öffentlich, kein Geheimnis; PKCE ohne Client-Secret).
+     playlist: Gym-Playlist, die der Knopf öffnet (in den Einstellungen änderbar). */
+  spotify: {
+    clientId: '',
+    playlist: 'https://open.spotify.com/playlist/0tAbNYrGvkuRznnP7va6g3',
+    playlistName: 'Gym Krafttraining Deutschrap Hip Hop'
+  },
   uebungen: [
     ['Kniebeuge', 'Beine', 'Langhantel', 3, '5-8'],
     ['Bankdrücken', 'Brust', 'Langhantel', 3, '5-8'],

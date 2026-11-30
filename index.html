@@ -398,6 +398,72 @@ body.no-tabs .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 68
 .rules p { margin: 0 0 8px; }
 .rules b { color: var(--fg); }
 
+/* Hilfetexte mit X */
+.hint-box { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 12px 8px 12px 14px; border-radius: 10px; border: 1px dashed var(--line-strong); color: var(--muted); font-size: 14px; transition: opacity .2s, transform .2s; }
+.hint-box .hint-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.hint-box .hint-text b { color: var(--fg); }
+.hint-box.hint-card { font-size: 15px; padding: 16px 8px 16px 16px; }
+.hint-box.hint-mini { border: 0; padding: 0; font-size: 13px; align-items: center; }
+.hint-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: -6px 0 -6px 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.hint-x:hover { color: var(--fg); background: var(--surface-2); }
+.hint-box.hint-mini .hint-x { width: 28px; height: 28px; }
+.hint-box.leaving { opacity: 0; transform: translateX(12px); }
+.music-link { display: inline-flex; align-items: center; gap: 6px; align-self: center; color: var(--fg-2); text-decoration: none; }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+details summary { cursor: pointer; padding: 4px 0; }
+
+/* Spotify-Player unten im Training */
+.player { position: fixed; left: 0; right: 0; bottom: 0; z-index: 32; background: var(--surface); border-top: 1px solid var(--line-strong); padding-bottom: env(safe-area-inset-bottom, 0px); animation: up .25s ease-out; }
+.player-in { display: flex; align-items: center; gap: 10px; min-height: 64px; padding-block: 8px; }
+.pl-art, .pl-ic { width: 44px; height: 44px; border-radius: 6px; flex: none; object-fit: cover; background: var(--surface-3); display: grid; place-items: center; color: var(--done); }
+.pl-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pl-meta b { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-meta small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-btn { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 0; background: none; color: var(--fg); text-decoration: none; }
+.pl-btn.main { background: var(--fg); color: var(--bg); width: 44px; height: 44px; }
+.pl-btn.wide { width: auto; border-radius: 20px; padding: 0 14px; border: 1px solid var(--line-strong); font-size: 14px; font-weight: 600; }
+body.has-player { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+body.has-player .toast { top: auto; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+
+/* Animationen (bei „Bewegung reduzieren“ abgeschaltet, siehe unten) */
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop { 0% { transform: scale(.4); } 60% { transform: scale(1.2); } 100% { transform: scale(1); } }
+@keyframes flash { from { background: var(--done-soft); } }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 14px) scale(.96); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+@keyframes prIn { 0% { opacity: 0; transform: translate(-50%, 10px) scale(.8); } 60% { opacity: 1; transform: translate(-50%, 0) scale(1.06); } 100% { transform: translate(-50%, 0) scale(1); } }
+@keyframes pulse { 50% { transform: scale(1.035); } }
+@keyframes tabPop { 0% { transform: translateY(0); } 40% { transform: translateY(-3px) scale(1.12); } 100% { transform: none; } }
+.view.enter > * { animation: rise .45s cubic-bezier(.2, .7, .2, 1) both; }
+.view.enter > *:nth-child(2) { animation-delay: .05s; }
+.view.enter > *:nth-child(3) { animation-delay: .1s; }
+.view.enter > *:nth-child(4) { animation-delay: .15s; }
+.view.enter > *:nth-child(5) { animation-delay: .2s; }
+.view.enter > *:nth-child(6) { animation-delay: .25s; }
+.view.enter > *:nth-child(n+7) { animation-delay: .3s; }
+.view.enter .wk-bar { transform-box: fill-box; transform-origin: 50% 100%; animation: grow .6s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(.25s + var(--i, 0) * 35ms); }
+.view.enter .chart .line { stroke-dasharray: 1; animation: draw 1s ease-out .25s both; }
+.view.enter .chart path[fill^="url"], .view.enter .chart .dot, .view.enter .chart .end, .view.enter .chart .end-label { animation: fade .5s ease-out .9s both; }
+.view.enter .tip { animation: rise .4s ease-out both; }
+.view.enter .tip:nth-child(2) { animation-delay: .35s; }
+.view.enter .tip:nth-child(3) { animation-delay: .45s; }
+.set.just-done { animation: flash .8s ease-out; }
+.set.just-done .set-c { animation: pop .4s cubic-bezier(.3, 1.4, .5, 1); }
+.set.just-done .badge-pr { animation: pop .5s cubic-bezier(.3, 1.4, .5, 1) .1s both; }
+.ex-body.opening { animation: rise .28s ease-out; }
+.plan-day.is-open .plan-body { animation: rise .25s ease-out; }
+.toast { animation: toastIn .28s cubic-bezier(.3, 1.3, .5, 1); }
+.toast.pr { animation: prIn .5s cubic-bezier(.3, 1.4, .5, 1); }
+.rest.is-over .rest-dial { animation: pulse 1s ease-in-out infinite; }
+.tab.bump svg { animation: tabPop .35s ease-out; }
+.sheet.celebrate .kpi { animation: rise .4s ease-out both; }
+.sheet.celebrate .kpi:nth-child(2) { animation-delay: .08s; }
+.sheet.celebrate .kpi:nth-child(3) { animation-delay: .16s; }
+.sheet.celebrate .list-row { animation: rise .4s ease-out .3s both; }
+.btn:active, .chip:active, .rir button:active, .stepper button:active, .pl-btn:active { transform: scale(.97); }
+
 @media (min-width: 720px) {
   .view { padding-top: 26px; }
 }
@@ -409,6 +475,7 @@ body.no-tabs .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 68
 <header class="top" id="top"><div class="wrap top-in" id="topIn"></div></header>
 <main class="wrap view" id="view" aria-live="polite"></main>
 <nav class="tabs" id="tabs" aria-label="Hauptnavigation"><div class="wrap tabs-in" id="tabsIn"></div></nav>
+<div class="player" id="player" hidden></div>
 <div class="rest" id="rest" hidden></div>
 <button class="rest-pill" id="restPill" data-act="restOpen" hidden></button>
 <div id="sheetRoot"></div>

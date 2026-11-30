@@ -79,6 +79,10 @@
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     play: '<path d="M8 5.5v13l10.5-6.5z"/>',
     timer: '<circle cx="12" cy="13.5" r="7"/><path d="M12 10v3.5l2.5 1.5M9.5 3h5"/>',
+    music: '<path d="M9 17.5V5.5l11-2v12"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="15.5" r="2.5"/>',
+    pause: '<path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="3"/>',
+    prev: '<path d="M6 5.5v13"/><path d="M18.5 6 9.5 12l9 6z" fill="currentColor"/>',
+    next: '<path d="M18 5.5v13"/><path d="M5.5 6l9 6-9 6z" fill="currentColor"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8h.01"/>'
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
@@ -88,7 +92,7 @@
     + '<circle cx="256" cy="256" r="22" style="fill:var(--bg)"/>'
     + '<rect x="112" y="196" width="96" height="30" style="fill:var(--bg)"/><rect x="145" y="196" width="30" height="122" style="fill:var(--bg)"/>'
     + '<path d="M389.6 230.3 A40 40 0 1 0 399 256 H361" style="fill:none;stroke:var(--bg);stroke-width:30"/></svg>';
-  const APP_VERSION = '1.3';
+  const APP_VERSION = '1.4';
   const IS_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
   const DEVICES = ['Laufband', 'Fahrrad', 'Crosstrainer', 'Stepper', 'Rudergerät'];
 
@@ -106,7 +110,7 @@
   FORMELN.schnitt.f = (w, r) => ['epley', 'brzycki', 'lander', 'lombardi', 'oconnor', 'mayhew', 'wathan'].reduce((a, k) => a + FORMELN[k].f(w, r), 0) / 7;
 
   /* ===================== Daten ===================== */
-  const DEFAULT_SETTINGS = { formula: 'epley', rir: true, step: 2.5, bar: 20, sound: true, vibrate: true, wake: true, coach: true };
+  const DEFAULT_SETTINGS = { formula: 'epley', rir: true, step: 2.5, bar: 20, sound: true, vibrate: true, wake: true, coach: true, hidden: [], spotifyPlaylist: '' };
   const EQUIPMENT = ['Langhantel', 'Kurzhantel', 'Maschine', 'Kabel', 'Körpergewicht', 'beliebig', 'Sonstiges'];
   const REST_OPTIONS = [0, 30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300];
   const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
@@ -136,7 +140,7 @@
         return { id: uid(), exId: ex.id, sets: ex.sets, reps: ex.reps, rest: ex.rest };
       })
     }));
-    return { settings: Object.assign({}, DEFAULT_SETTINGS), exercises, plan, body: {}, sessions: {} };
+    return { settings: Object.assign({}, DEFAULT_SETTINGS, { hidden: [] }), exercises, plan, body: {}, sessions: {} };
   }
 
   const LS_KEY = 'trainigsgumpel.v1';
@@ -148,6 +152,7 @@
 
   function migrate(s) {
     s.settings = Object.assign({}, DEFAULT_SETTINGS, s.settings || {});
+    s.settings.hidden = Array.isArray(s.settings.hidden) ? s.settings.hidden.slice() : [];
     s.body = s.body || {};
     s.sessions = s.sessions || {};
     s.exercises = Array.isArray(s.exercises) ? s.exercises : [];
@@ -194,7 +199,7 @@
   }
   function applyDoc(id, data) {
     if (id === STAMM) {
-      if (data.settings) S.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
+      if (data.settings) { S.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings); S.settings.hidden = Array.isArray(S.settings.hidden) ? S.settings.hidden.slice() : []; }
       if (Array.isArray(data.exercises)) S.exercises = data.exercises;
       if (Array.isArray(data.plan) && data.plan.length === 7) S.plan = data.plan;
       S.body = data.body || {};
@@ -541,8 +546,173 @@
     const tips = coachTips();
     const shown = ui.coachAll ? tips : tips.slice(0, 3);
     return `<section class="section"><div class="sec-head"><p class="eyebrow">Coach</p>${tips.length > 3 ? `<button class="link-btn" type="button" data-act="coachMore">${ui.coachAll ? 'Weniger' : `Alle ${tips.length}`}</button>` : ''}</div>
-      ${tips.length ? `<div class="tips">${shown.map(tipRow).join('')}</div>` : `<p class="hint">${Object.keys(S.sessions).length ? 'Gerade nichts zu verbessern. Weiter so.' : 'Nach den ersten Trainings kommen hier Vorschläge zu Gewicht, Pausen und deiner Trainingswoche.'}</p>`}
+      ${tips.length ? `<div class="tips">${shown.map(tipRow).join('')}</div>` : Object.keys(S.sessions).length ? '<p class="hint">Gerade nichts zu verbessern. Weiter so.</p>' : hintBox('coach', 'Nach den ersten Trainings kommen hier Vorschläge zu Gewicht, Pausen und deiner Trainingswoche.')}
     </section>`;
+  }
+
+  /* ===================== Spotify: Playlist-Knopf und Steuerung (Web API, PKCE ohne Client-Secret) ===================== */
+  const SPV = () => (window.TG_VORLAGE && window.TG_VORLAGE.spotify) || {};
+  const SP = { tok: null, state: null, timer: null };
+  const SP_SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing';
+  const spClientId = () => SPV().clientId || '';
+  const spRedirect = () => location.origin + location.pathname.replace(/index\.html$/, '');
+  const spAvailable = () => !IS_CLAUDE && !!spClientId() && !!(window.crypto && crypto.subtle);
+  const spConnected = () => spAvailable() && !!(SP.tok && SP.tok.refresh);
+  const playlistUrl = () => S.settings.spotifyPlaylist || SPV().playlist || '';
+  const playlistName = () => S.settings.spotifyPlaylist ? 'Deine Gym-Playlist' : (SPV().playlistName || 'Gym-Playlist');
+  function playlistUri() {
+    const u = playlistUrl();
+    if (/^spotify:playlist:/.test(u)) return u.split('?')[0];
+    const m = u.match(/playlist[/:]([A-Za-z0-9]+)/);
+    return m ? 'spotify:playlist:' + m[1] : null;
+  }
+  function spLoad() { try { SP.tok = JSON.parse(localStorage.getItem('tg.spotify') || 'null'); } catch (e) { SP.tok = null; } }
+  function spSave() { try { if (SP.tok) localStorage.setItem('tg.spotify', JSON.stringify(SP.tok)); else localStorage.removeItem('tg.spotify'); } catch (e) { /* egal */ } }
+  const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  async function spConnect() {
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+    const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+    // Der Prüfschlüssel reist im state mit: Auf dem iPhone landet die Rückleitung oft in einem anderen Fenster als die App.
+    const state = `tg.${b64url(crypto.getRandomValues(new Uint8Array(9)))}.${isStandalone() ? 's' : 'b'}.${verifier}`;
+    try { localStorage.setItem('tg.spotify.state', state); if (isStandalone()) localStorage.setItem('tg.spotify.pending', '1'); } catch (e) { /* egal */ }
+    const p = new URLSearchParams({ client_id: spClientId(), response_type: 'code', redirect_uri: spRedirect(), code_challenge_method: 'S256', code_challenge: challenge, scope: SP_SCOPES, state });
+    location.href = 'https://accounts.spotify.com/authorize?' + p.toString();
+  }
+  async function spToken(params) {
+    const r = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(Object.assign({ client_id: spClientId() }, params)).toString()
+    });
+    if (!r.ok) { const e = new Error('token'); e.status = r.status; throw e; }
+    return r.json();
+  }
+  function spStore(j) {
+    SP.tok = { access: j.access_token, refresh: j.refresh_token || (SP.tok && SP.tok.refresh), exp: Date.now() + (j.expires_in || 3600) * 1000 };
+    spSave();
+    try { localStorage.removeItem('tg.spotify.state'); localStorage.removeItem('tg.spotify.pending'); } catch (e) { /* egal */ }
+  }
+  async function spRefresh() {
+    try { spStore(await spToken({ grant_type: 'refresh_token', refresh_token: SP.tok.refresh })); }
+    catch (e) {
+      if (e.status === 400 || e.status === 401) { SP.tok = null; spSave(); toast('Spotify-Verbindung abgelaufen. Bitte neu verbinden.'); }
+      throw e;
+    }
+  }
+  async function spFetch(path, opts = {}) {
+    if (!SP.tok) { const e = new Error('nicht verbunden'); e.status = 0; throw e; }
+    if (!SP.tok.access || Date.now() > SP.tok.exp - 60000) await spRefresh();
+    const go = () => fetch('https://api.spotify.com/v1' + path, Object.assign({}, opts, { headers: Object.assign({ Authorization: 'Bearer ' + SP.tok.access }, opts.body ? { 'Content-Type': 'application/json' } : {}) }));
+    let r = await go();
+    if (r.status === 401) { await spRefresh(); r = await go(); }
+    return r;
+  }
+  async function spHandleCallback() {
+    const q = new URLSearchParams(location.search);
+    const state = q.get('state') || '';
+    if (!state.startsWith('tg.')) return;
+    history.replaceState(null, '', location.pathname + '#einstellungen');
+    ui.animate = true; render();
+    if (q.get('error') || !q.get('code')) { toast('Spotify-Verbindung abgebrochen.'); return; }
+    const parts = state.split('.');
+    const verifier = parts.slice(3).join('.');
+    let mine = false;
+    try { mine = localStorage.getItem('tg.spotify.state') === state; } catch (e) { /* egal */ }
+    try {
+      const j = await spToken({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: spRedirect(), code_verifier: verifier });
+      if (!mine && parts[2] === 's' && !isStandalone()) { transferSheet(j.refresh_token); return; }
+      spStore(j);
+      toast('Spotify verbunden');
+      render();
+    } catch (e) { toast('Spotify-Verbindung hat nicht geklappt. Versuch es noch einmal.'); }
+  }
+  function transferSheet(code) {
+    ui.transferCode = code;
+    openSheet(`<div class="sheet-head"><h2 class="display m">Fast fertig</h2></div>
+      <p class="hint">Spotify ist verbunden, aber dieses Fenster gehört nicht zur installierten App. So kommt die Verbindung rüber:</p>
+      <ol class="hint steps"><li>Tippe auf „Code kopieren“.</li><li>Schließ dieses Fenster oben mit „Fertig“.</li><li>In TrainigsGumpel erscheint ein Feld, dort einfügen und „Verbinden“ tippen.</li></ol>
+      <button class="btn btn-primary btn-block" type="button" data-act="spCopy">Code kopieren</button>`);
+  }
+  function pasteSheet() {
+    if ($('#sheetRoot').firstChild) return;
+    openSheet(`<div class="sheet-head"><h2 class="display m">Spotify verbinden</h2><button class="icon-btn" type="button" data-act="spPasteLater" aria-label="Schließen">${ic('close')}</button></div>
+      <p class="hint">Füge hier den Code aus dem Spotify-Fenster ein.</p>
+      <textarea class="input" id="spCode" placeholder="Code einfügen" autocomplete="off"></textarea>
+      <button class="btn btn-primary btn-block" type="button" data-act="spPaste">Verbinden</button>`);
+  }
+  function maybePaste() {
+    let pending = false;
+    try { pending = localStorage.getItem('tg.spotify.pending') === '1'; } catch (e) { /* egal */ }
+    if (pending && spAvailable() && !spConnected() && isStandalone()) pasteSheet();
+  }
+  const spErrText = st => st === 403 ? 'Steuerung braucht Spotify Premium' : st === 429 ? 'Kurz warten, zu viele Anfragen' : st === 0 ? 'Keine Verbindung' : 'Spotify antwortet gerade nicht';
+  async function spPoll() {
+    if (!spConnected() || route() !== 'training' || document.visibilityState !== 'visible') return;
+    try {
+      const r = await spFetch('/me/player');
+      if (r.status === 204) SP.state = { idle: true };
+      else if (r.ok) {
+        const j = await r.json();
+        const it = j.item || {};
+        const imgs = (it.album && it.album.images) || [];
+        SP.state = { playing: !!j.is_playing, title: it.name || '', artist: (it.artists || []).map(a => a.name).join(', '), art: (imgs[imgs.length - 1] || {}).url || '' };
+      } else SP.state = { err: r.status };
+    } catch (e) { SP.state = { err: e.status || 0 }; }
+    updatePlayer();
+  }
+  function spStartPoll() { if (!SP.timer) { SP.timer = setInterval(spPoll, 5000); spPoll(); } }
+  function spStopPoll() { clearInterval(SP.timer); SP.timer = null; }
+  function openExternal(url) {
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  function updatePlayer() {
+    const el = $('#player');
+    if (!el || !S) return;
+    const show = route() === 'training' && !!curSession() && !!playlistUrl();
+    el.hidden = !show;
+    document.body.classList.toggle('has-player', show);
+    if (!show) { spStopPoll(); return; }
+    const link = playlistUrl();
+    if (!spConnected()) {
+      spStopPoll();
+      el.innerHTML = `<div class="wrap player-in"><span class="pl-ic">${ic('music')}</span>
+        <span class="pl-meta"><b>${esc(playlistName())}</b><small>${spAvailable() ? 'Songs steuern: in den Einstellungen verbinden' : 'In Spotify öffnen'}</small></span>
+        <a class="pl-btn wide" href="${esc(link)}" target="_blank" rel="noopener">Öffnen</a></div>`;
+      return;
+    }
+    spStartPoll();
+    const st = SP.state || {};
+    const meta = st.title ? `<b>${esc(st.title)}</b><small>${esc(st.artist)}</small>`
+      : st.err != null ? `<b>Spotify</b><small>${esc(spErrText(st.err))}</small>`
+      : `<b>Gerade läuft nichts</b><small>${esc(playlistName())}</small>`;
+    const art = st.art && /^https:\/\//.test(st.art) ? `<img class="pl-art" src="${esc(st.art)}" alt="">` : `<span class="pl-ic">${ic('music')}</span>`;
+    el.innerHTML = `<div class="wrap player-in">${art}<span class="pl-meta">${meta}</span>
+      ${st.title ? `<button class="pl-btn" type="button" data-act="spPrev" aria-label="Vorheriger Song">${ic('prev')}</button>
+        <button class="pl-btn main" type="button" data-act="spToggle" aria-label="${st.playing ? 'Pause' : 'Abspielen'}">${ic(st.playing ? 'pause' : 'play')}</button>
+        <button class="pl-btn" type="button" data-act="spNext" aria-label="Nächster Song">${ic('next')}</button>`
+        : `<button class="pl-btn wide" type="button" data-act="spStart">Playlist starten</button>`}</div>`;
+  }
+  async function spCommand(method, path, body) {
+    try {
+      const r = await spFetch(path, { method, body: body ? JSON.stringify(body) : undefined });
+      if (r.status === 404) { toast('Kein aktives Spotify-Gerät. Ich öffne die Playlist, dann einmal Play tippen.'); openExternal(playlistUrl()); return; }
+      if (r.status === 403) { toast('Das geht nur mit Spotify Premium.'); return; }
+      if (!r.ok && r.status !== 204) { toast(spErrText(r.status)); return; }
+      if (SP.state && path.includes('pause')) SP.state.playing = false;
+      if (SP.state && path.endsWith('/play')) SP.state.playing = true;
+      updatePlayer();
+      setTimeout(spPoll, 450);
+    } catch (e) { toast(spErrText(e.status || 0)); }
+  }
+
+  /* ===================== Hilfetexte mit X ===================== */
+  const hintHidden = id => (S.settings.hidden || []).includes(id);
+  function hintBox(id, html, cls = '') {
+    if (hintHidden(id)) return '';
+    return `<div class="hint-box ${cls}" data-hint="${id}"><div class="hint-text">${html}</div>
+      <button class="hint-x" type="button" data-act="hideHint" data-id="${id}" aria-label="Hinweis ausblenden" title="Ausblenden">${ic('close', 's')}</button></div>`;
   }
 
   /* ===================== Darstellung einzelner Werte ===================== */
@@ -609,9 +779,34 @@
     if (ROUTES[r].tab) ui.lastTab = r;
     $('#topIn').innerHTML = headerHtml(r);
     for (const b of $$('.tab')) b.setAttribute('aria-current', b.dataset.r === r ? 'page' : 'false');
-    $('#view').innerHTML = VIEWS[r]();
+    const view = $('#view');
+    view.innerHTML = VIEWS[r]();
+    ui.justDone = null; ui.justOpened = null;
+    if (ui.animate) {
+      // Einblenden nur beim Seitenwechsel, nicht bei jedem Antippen
+      ui.animate = false;
+      view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
+      clearTimeout(ui.enterTimer);
+      ui.enterTimer = setTimeout(() => view.classList.remove('enter'), 1200);
+      const tab = $(`.tab[data-r="${r}"]`);
+      if (tab) { tab.classList.remove('bump'); void tab.offsetWidth; tab.classList.add('bump'); }
+      countUp(view);
+    }
     setSync(sync.status);
     updateWake();
+    updatePlayer();
+  }
+  function countUp(root) {
+    if (!root || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const els = $$('[data-count]', root);
+    if (!els.length) return;
+    const t0 = performance.now(), dur = 750;
+    const step = now => {
+      const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+      for (const el of els) el.textContent = nf(Math.round(Number(el.dataset.count) * e));
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
   function headerHtml(r) {
     const sync = `<span class="sync num" id="syncChip" data-s="lokal"><i></i><span></span></span>`;
@@ -678,6 +873,7 @@
         <div class="meta num"><span><b>${items.length}</b> Übungen</span><span>ca. <b>${estMinutes(day.items)}</b> min</span></div>
         <div class="ex-mini">${items.map((x, i) => `<span class="idx">${i + 1}</span><span>${esc(x.ex.name)}</span><span>${esc(targetText(x.p.sets, x.p.reps, x.ex.kind))}</span>`).join('')}</div>
         <button class="btn btn-primary btn-block" type="button" data-act="startWith" data-date="${t}" data-day="${wd}">${ic('play')} Training starten</button>
+        ${playlistUrl() ? `<a class="link-btn music-link" href="${esc(playlistUrl())}" target="_blank" rel="noopener">${ic('music', 's')} ${esc(playlistName())} in Spotify</a>` : ''}
       </section>`);
     } else {
       const nx = nextTraining(t);
@@ -709,8 +905,8 @@
       <div class="week">${days.join('')}</div>
       <div class="kpis">
         <div class="kpi"><span>Einheiten</span><b>${doneN}<small style="font-size:16px;color:var(--muted)"> / ${plannedN}</small></b></div>
-        <div class="kpi"><span>Sätze</span><b>${setsW}</b></div>
-        <div class="kpi"><span>Volumen</span><b>${nf(Math.round(volW))}</b><small>kg</small></div>
+        <div class="kpi"><span>Sätze</span><b data-count="${setsW}">${setsW}</b></div>
+        <div class="kpi"><span>Volumen</span><b data-count="${Math.round(volW)}">${nf(Math.round(volW))}</b><small>kg</small></div>
       </div></section>`);
 
     out.push(weekChartSection());
@@ -721,9 +917,9 @@
         <div class="list">${prs.map(prRow).join('')}</div></section>`);
     }
     if (!Object.keys(S.sessions).length) {
-      out.push(`<div class="empty"><b>So funktioniert's</b>
+      out.push(hintBox('start', `<b>So funktioniert's</b>
         <span>Dein Plan aus der Excel ist geladen: Montag Oberkörper, Dienstag Unterkörper, Freitag Ganzkörper. Starte das Training, trag pro Satz Gewicht, Wiederholungen und RIR ein und hak ihn ab. Danach läuft die Pause automatisch.</span>
-        <span>Ab dem zweiten Training einer Übung stehen die Werte vom letzten Mal schon drin, und neue Rekorde werden markiert.</span></div>`);
+        <span>Ab dem zweiten Training einer Übung stehen die Werte vom letzten Mal schon drin, und neue Rekorde werden markiert.</span>`, 'hint-card'));
     }
     return out.join('');
   }
@@ -779,7 +975,7 @@
       const cls = `wk-bar${w.cur ? ' cur' : ''}${i === sel && !w.cur ? ' sel' : ''}`;
       if (v > 0) {
         const r = Math.min(4, h, bw / 2);
-        parts.push(`<path class="${cls}" d="M${x.toFixed(1)} ${y0.toFixed(1)}V${(yt + r).toFixed(1)}Q${x.toFixed(1)} ${yt.toFixed(1)} ${(x + r).toFixed(1)} ${yt.toFixed(1)}H${(x + bw - r).toFixed(1)}Q${(x + bw).toFixed(1)} ${yt.toFixed(1)} ${(x + bw).toFixed(1)} ${(yt + r).toFixed(1)}V${y0.toFixed(1)}Z"/>`);
+        parts.push(`<path class="${cls}" style="--i:${i}" d="M${x.toFixed(1)} ${y0.toFixed(1)}V${(yt + r).toFixed(1)}Q${x.toFixed(1)} ${yt.toFixed(1)} ${(x + r).toFixed(1)} ${yt.toFixed(1)}H${(x + bw - r).toFixed(1)}Q${(x + bw).toFixed(1)} ${yt.toFixed(1)} ${(x + bw).toFixed(1)} ${(yt + r).toFixed(1)}V${y0.toFixed(1)}Z"/>`);
       }
       if (i === sel && v > 0) parts.push(`<text class="wk-val" x="${(x + bw / 2).toFixed(1)}" y="${(yt - 6).toFixed(1)}" text-anchor="middle">${esc(lab(v))}</text>`);
       if ((n - 1 - i) % 2 === 0) parts.push(`<text class="tick${w.cur ? ' tick-cur' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${w.kw}</text>`);
@@ -800,7 +996,8 @@
     const detail = any
       ? `KW ${w.kw}${w.cur ? ' (diese Woche)' : ''}: <b style="color:var(--fg)">${nf(w.vol)} kg</b> Volumen · ${w.sets} Sätze · ${w.cnt} von ${planned} Einheiten`
       : 'Noch keine Trainings. Mit jedem Training wächst hier der Balken deiner Woche.';
-    return `<section class="section"><div class="sec-head"><p class="eyebrow">Letzte 12 Wochen</p><span class="small muted">Kalenderwoche antippen</span></div>
+    return `<section class="section"><div class="sec-head"><p class="eyebrow">Letzte 12 Wochen</p></div>
+      ${hintBox('graph', 'Tipp: Einen Balken antippen zeigt die Zahlen dieser Kalenderwoche.', 'hint-mini')}
       <div class="seg" role="group" aria-label="Kennzahl">${HOME_METRICS.map(([k, l]) => `<button type="button" data-act="homeMetric" data-v="${k}" aria-pressed="${m === k}">${l}</button>`).join('')}</div>
       <div class="card" style="padding:14px 12px 12px;gap:8px">${weekBarsSvg(weeks, m, planned, sel)}
         <p class="hint small num">${detail}</p></div></section>`;
@@ -885,7 +1082,7 @@
       const cls = st.done ? 'is-done' : 'is-todo';
       const pr = st.done && pb.n && ex.kind === 'kraft' && st.kg != null && pb.top != null && (st.kg > pb.top || (st.kg === pb.top && (st.reps || 0) > pb.reps));
       const rir = ex.kind === 'kraft' && st.rir != null ? `RIR ${st.rir}` : '';
-      return `<li class="set ${cls} ${i === ai ? 'is-active' : ''}" data-act="pickSet" data-item="${it.id}" data-i="${i}" data-row="${it.id}-${i}">
+      return `<li class="set ${cls} ${i === ai ? 'is-active' : ''} ${ui.justDone === it.id + '-' + i ? 'just-done' : ''}" data-act="pickSet" data-item="${it.id}" data-i="${i}" data-row="${it.id}-${i}">
         <span class="set-n">${i + 1}</span><span class="set-v">${esc(setText(ex, st))}${pr ? ' <span class="badge badge-pr">PR</span>' : ''}</span>
         <span class="set-r">${rir}</span><span class="set-c">${ic('check', 's')}</span></li>`;
     }).join('');
@@ -904,7 +1101,7 @@
           <button type="button" data-act="step" data-item="${it.id}" data-f="reps" data-d="1" aria-label="${repLabel} erhöhen">+</button></div>`;
       const devices = ex.kind === 'cardio' ? `<div class="field"><span>Gerät</span><div class="device-row" role="group" aria-label="Cardio-Gerät">${DEVICES.map(v => `<button type="button" class="chip" data-act="device" data-item="${it.id}" data-v="${esc(v)}" aria-pressed="${st.dev === v}">${esc(v)}</button>`).join('')}</div></div>` : '';
       const rir = isK ? `<div class="rir"><span>RIR</span>${[0, 1, 2, 3, 4].map(v => `<button type="button" data-act="rir" data-item="${it.id}" data-v="${v}" aria-pressed="${st.rir === v}">${v === 4 ? '4+' : v}</button>`).join('')}</div>
-          <p class="rir-hint">Wie viele Wdh. wären noch gegangen? 0 = nichts mehr.</p>` : '';
+          ${hintBox('rir', 'RIR: Wie viele Wdh. wären noch gegangen? 0 = nichts mehr.', 'hint-mini')}` : '';
       let plates = '';
       if (isK && ex.equipment === 'Langhantel') {
         const pm = plateMath(st.kg);
@@ -922,7 +1119,7 @@
     const note = (ui.noteOpen[it.id] || it.note) ? `<label class="field"><span>Notiz zur Übung</span><textarea class="input" id="note-${it.id}" data-chg="itemNote" data-item="${it.id}" placeholder="z. B. Griff eng, Sitz 4">${esc(it.note || '')}</textarea></label>` : '';
     const n = s.items.length;
     return `<article class="ex-card is-open ${complete ? 'is-complete' : ''}">${head}
-      <div class="ex-body">
+      <div class="ex-body ${ui.justOpened === it.id ? 'opening' : ''}">
         ${info.length ? `<div class="ex-info">${info.join('')}</div>` : ''}
         ${nudge}
         <ol class="sets">${rows}</ol>
@@ -1164,7 +1361,7 @@
         <span class="grow"><span class="name">${day.rest ? 'Ruhetag' : esc(day.focus || 'Training')}</span><span class="sub">${day.rest ? WD[i] : `${items.length} Übungen · ca. ${estMinutes(items)} min`}</span></span>${ic('chev', 'chev')}</button>${body}</div>`;
     }).join('');
     const n = S.plan.filter(d => !d.rest && d.items.length).length;
-    return `<p class="hint">${n} Trainingstage pro Woche. Tag antippen zum Bearbeiten, Übung antippen für Sätze, Wiederholungen und Pause. Änderungen gelten für neue Trainings.</p>
+    return `${hintBox('plan', `${n} Trainingstage pro Woche. Tag antippen zum Bearbeiten, Übung antippen für Sätze, Wiederholungen und Pause. Änderungen gelten für neue Trainings.`)}
       <div class="section">${days}</div>
       <datalist id="focusList"><option value="Oberkörper"><option value="Unterkörper"><option value="Ganzkörper"><option value="Push"><option value="Pull"><option value="Beine"><option value="Cardio"></datalist>`;
   }
@@ -1221,7 +1418,7 @@
       <defs><linearGradient id="g-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="${alt ? 'stop-b' : 'stop-a'}" stop-opacity=".26"/><stop offset="1" class="${alt ? 'stop-b' : 'stop-a'}" stop-opacity="0"/></linearGradient></defs>
       ${grid.join('')}${xt.join('')}
       ${area ? `<path d="${area}" fill="url(#g-${id})" stroke="none"/>` : ''}
-      ${points.length > 1 ? `<path class="line${a}" d="${line}"/>` : ''}${dots}
+      ${points.length > 1 ? `<path class="line${a}" pathLength="1" d="${line}"/>` : ''}${dots}
       <circle class="end${a}" cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="5"/>
       <text class="end-label" x="${(last[0] + 9).toFixed(1)}" y="${(last[1] + 4.5).toFixed(1)}">${esc(nf(points[points.length - 1].v, 1))}</text>
     </svg>`;
@@ -1302,7 +1499,7 @@
     const pts = ds.map(d => ({ d, v: S.body[d] }));
     const lastV = ds.length ? S.body[ds[ds.length - 1]] : null;
     return `<section class="section"><div class="sec-head"><p class="eyebrow">Körpergewicht</p>${lastV != null ? `<span class="small muted num">zuletzt ${kgf(lastV)} kg · ${esc(fmtShort(ds[ds.length - 1]))}</span>` : ''}</div>
-      ${pts.length >= 2 ? `<div class="card" style="padding:14px 12px 10px">${chartSvg(pts, { unit: 'kg', alt: true, id: 'body' })}</div>` : '<p class="hint">Trag dein Körpergewicht im Kalender oder in den Einstellungen ein. Ab zwei Werten erscheint hier der Verlauf. Für Klimmzüge und Dips wird es auch fürs 1RM gebraucht.</p>'}
+      ${pts.length >= 2 ? `<div class="card" style="padding:14px 12px 10px">${chartSvg(pts, { unit: 'kg', alt: true, id: 'body' })}</div>` : hintBox('koerper', 'Trag dein Körpergewicht im Kalender oder in den Einstellungen ein. Ab zwei Werten erscheint hier der Verlauf. Für Klimmzüge und Dips wird es auch fürs 1RM gebraucht.')}
     </section>`;
   }
 
@@ -1346,7 +1543,8 @@
       <label class="field" style="flex-direction:row;align-items:center;gap:10px"><span style="flex:none">Sortieren</span>
         <select class="input" id="exSort" data-chg="exSort" style="min-height:38px;padding:6px 10px">${[['name', 'Name'], ['muskel', 'Muskelgruppe'], ['equipment', 'Equipment'], ['zuletzt', 'Zuletzt trainiert'], ['best', 'Höchstgewicht']].map(([k, l]) => `<option value="${k}" ${by === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${listHtml}
-      <p class="hint small">${list.length} Übungen · Kürzel hinter dem Namen = Tage im Wochenplan</p>
+      <p class="hint small">${list.length} Übungen</p>
+      ${hintBox('uebungen', 'Die Kürzel hinter dem Namen (z. B. Mo, Fr) zeigen, an welchen Tagen die Übung im Wochenplan steht.', 'hint-mini')}
     </section>`;
   }
   function exerciseSheet(id) {
@@ -1402,6 +1600,20 @@
         <label class="toggle"><span class="toggle-text">Vibration am Pausenende<small>nur auf Geräten, die das können</small></span><input type="checkbox" id="setVib" data-chg="settingBool" data-k="vibrate" ${s.vibrate ? 'checked' : ''}></label>
         <label class="toggle"><span class="toggle-text">Bildschirm anlassen<small>während ein Training läuft</small></span><input type="checkbox" id="setWake" data-chg="settingBool" data-k="wake" ${s.wake ? 'checked' : ''}></label>
       </div></section>
+    <section class="section"><p class="eyebrow">Spotify</p>
+      <label class="field"><span>Gym-Playlist (in Spotify: Teilen → Link kopieren; leer = ${esc(SPV().playlistName || 'Standard')})</span>
+        <input class="input" id="spPl" data-chg="spPlaylist" value="${esc(s.spotifyPlaylist || '')}" placeholder="https://open.spotify.com/playlist/…" autocomplete="off"></label>
+      <a class="btn" href="${esc(playlistUrl())}" target="_blank" rel="noopener">${ic('music', 's')} Playlist in Spotify öffnen</a>
+      ${IS_CLAUDE ? '<p class="hint small">Songs steuern geht nur in der installierten App auf dem iPhone.</p>'
+        : !spAvailable() ? '<p class="hint small">Die Song-Steuerung ist noch nicht freigeschaltet.</p>'
+        : spConnected() ? `<p class="hint">Verbunden. Im Training siehst du unten den aktuellen Song und kannst pausieren und weiterschalten.</p>
+            <button class="btn btn-ghost" type="button" data-act="spDisconnect">Spotify trennen</button>`
+        : `<p class="hint">Verbinde Spotify, dann steuerst du im Training die Musik direkt in der App (Spotify Premium nötig).</p>
+            <button class="btn btn-primary" type="button" data-act="spConnect">Mit Spotify verbinden</button>
+            <details class="small muted"><summary>Verbindungscode einfügen</summary>
+              <div class="field" style="margin-top:8px"><textarea class="input" id="spCode" placeholder="Code aus dem Spotify-Fenster" autocomplete="off"></textarea>
+              <button class="btn" type="button" data-act="spPaste">Verbinden</button></div></details>`}
+    </section>
     <section class="section"><p class="eyebrow">Coach</p>
       <label class="toggle"><span class="toggle-text">Coach-Vorschläge zeigen<small>auf der Startseite, im Training und im Fortschritt</small></span><input type="checkbox" id="setCoach" data-chg="settingBool" data-k="coach" ${s.coach ? 'checked' : ''}></label>
       <div class="hint small rules">
@@ -1422,6 +1634,7 @@
       <p class="hint small">${nSess} Trainings · ${S.exercises.length} Übungen</p>
       <div class="btn-row"><button class="btn" type="button" data-act="exportJson">Backup speichern (JSON)</button><button class="btn" type="button" data-act="exportCsv">Log für Excel (CSV)</button></div>
       <button class="btn" type="button" data-act="importJson">Backup laden</button>
+      ${(s.hidden || []).length ? `<button class="btn btn-ghost" type="button" data-act="showHints">Ausgeblendete Hinweise wieder zeigen (${s.hidden.length})</button>` : ''}
       <div class="btn-row"><button class="btn btn-ghost" type="button" data-act="resetPlan">Plan auf Excel-Vorlage zurücksetzen</button><button class="btn btn-danger" type="button" data-act="resetAll">Alle Daten löschen</button></div></section>
     <p class="hint small">TrainigsGumpel ${APP_VERSION} · ${IS_CLAUDE ? 'Claude-Version' : 'Offline-Version'} · Vorlage: ${esc(window.TG_VORLAGE.quelle)} · Pausenzeiten nach Wiederholungsbereich angenommen (5–8 Wdh. 2:30, 8–12 Wdh. 1:30, ab 15 Wdh. 1:00).</p>`;
   }
@@ -1538,7 +1751,7 @@
         <div class="list">${opts.map(x => `<button type="button" class="list-row" data-act="startWith" data-date="${d.date}" data-day="${x.i}"><span class="grow"><span class="name">${esc(x.day.focus)}</span><span class="sub">${WD[x.i]} · ${x.day.items.length} Übungen</span></span>${ic('right', 's')}</button>`).join('')}
         <button type="button" class="list-row" data-act="startWith" data-date="${d.date}" data-day="-1"><span class="grow"><span class="name">Freies Training</span><span class="sub">ohne Vorlage, Übungen selbst wählen</span></span>${ic('right', 's')}</button></div>`);
     },
-    toggleItem: d => { ui.openItem = ui.openItem === d.item ? '__none' : d.item; render(); },
+    toggleItem: d => { ui.openItem = ui.openItem === d.item ? '__none' : d.item; ui.justOpened = ui.openItem; render(); },
     pickSet: d => { ui.activeSet[d.item] = Number(d.i); ui.openItem = d.item; render(); },
     step: d => {
       const it = findItem(d.item); if (!it) return;
@@ -1575,6 +1788,7 @@
       const was = st.done;
       st.done = true;
       if (!was && s.status === 'laufend') st.at = Date.now();
+      ui.justDone = it.id + '-' + i;
       // Gewicht auf die folgenden, noch nicht angefassten Sätze übernehmen
       for (let k = i + 1; k < it.sets.length; k++) { const nx = it.sets[k]; if (!nx.done && !nx.t) nx.kg = st.kg; }
       delete ui.activeSet[it.id];
@@ -1663,9 +1877,12 @@
       const tot = sessionTotals(s);
       const prs = stats().prs.filter(p => p.date === s.date);
       openSheet(`<div class="sheet-head"><h2 class="display l">Training gespeichert</h2></div>
-        <div class="kpis"><div class="kpi"><span>Dauer</span><b>${s.start ? minutes(s.end - s.start) : '–'}</b><small>min</small></div><div class="kpi"><span>Sätze</span><b>${tot.sets}</b><small>von ${tot.planned}</small></div><div class="kpi"><span>Volumen</span><b>${nf(Math.round(tot.vol))}</b><small>kg</small></div></div>
+        <div class="kpis"><div class="kpi"><span>Dauer</span>${s.start ? `<b data-count="${minutes(s.end - s.start)}">0</b>` : '<b>–</b>'}<small>min</small></div><div class="kpi"><span>Sätze</span><b data-count="${tot.sets}">0</b><small>von ${tot.planned}</small></div><div class="kpi"><span>Volumen</span><b data-count="${Math.round(tot.vol)}">0</b><small>kg</small></div></div>
         ${prs.length ? `<div class="section"><p class="eyebrow">Neue Rekorde</p><div class="list">${prs.map(prRow).join('')}</div></div>` : '<p class="hint">Heute keine neuen Rekorde. Die zählen ab dem zweiten Training einer Übung.</p>'}
         <button class="btn btn-primary btn-block" type="button" data-act="finishDone">Fertig</button>`);
+      $('#sheetRoot .sheet').classList.add('celebrate');
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) for (const el of $$('#sheetRoot [data-count]')) el.textContent = nf(Number(el.dataset.count));
+      else countUp($('#sheetRoot'));
     },
     finishDone: () => { closeSheet(); ui.trainDate = null; go('heute'); },
     finishStale: d => {
@@ -1731,6 +1948,31 @@
         commit([STAMM]); closeSheet(); render();
       });
     },
+    spConnect: () => { spConnect().catch(() => toast('Verbinden geht in diesem Browser nicht.')); },
+    spDisconnect: () => { SP.tok = null; SP.state = null; spSave(); spStopPoll(); render(); toast('Spotify getrennt'); },
+    spToggle: () => spCommand('PUT', SP.state && SP.state.playing ? '/me/player/pause' : '/me/player/play'),
+    spNext: () => spCommand('POST', '/me/player/next'),
+    spPrev: () => spCommand('POST', '/me/player/previous'),
+    spStart: () => { const uri = playlistUri(); if (uri) spCommand('PUT', '/me/player/play', { context_uri: uri }); else openExternal(playlistUrl()); },
+    spCopy: () => {
+      const code = ui.transferCode || '';
+      const ok = () => toast('Code kopiert. Jetzt oben „Fertig“ tippen.');
+      try { navigator.clipboard.writeText(code).then(ok, () => toast('Kopieren ging nicht. Halte den Finger auf den Code.')); } catch (e) { toast('Kopieren ging nicht.'); }
+    },
+    spPaste: async () => {
+      const el = $('#spCode');
+      const code = el ? el.value.trim() : '';
+      if (!code) { toast('Erst den Code einfügen.'); return; }
+      try { spStore(await spToken({ grant_type: 'refresh_token', refresh_token: code })); closeSheet(); render(); toast('Spotify verbunden'); }
+      catch (e) { toast('Der Code passt nicht. Verbinde Spotify noch einmal.'); }
+    },
+    spPasteLater: () => { try { localStorage.removeItem('tg.spotify.pending'); } catch (e) { /* egal */ } closeSheet(); },
+    hideHint: (d, el) => {
+      const box = el.closest('.hint-box');
+      const done = () => { if (!hintHidden(d.id)) { S.settings.hidden = [...(S.settings.hidden || []), d.id]; commit([STAMM]); } render(); };
+      if (box && !matchMedia('(prefers-reduced-motion: reduce)').matches) { box.classList.add('leaving'); setTimeout(done, 220); } else done();
+    },
+    showHints: () => { S.settings.hidden = []; commit([STAMM]); render(); toast('Hinweise werden wieder angezeigt'); },
     coachMore: () => { ui.coachAll = !ui.coachAll; render(); },
     coachRest: d => {
       const rs = Number(d.rest);
@@ -1860,6 +2102,12 @@
     exSort: el => { ui.ex.sort = el.value; render(); },
     setting: el => { S.settings[el.dataset.k] = Number(el.value); commit([STAMM]); later(); },
     settingStr: el => { S.settings[el.dataset.k] = el.value; commit([STAMM]); render(); },
+    spPlaylist: el => {
+      const v = el.value.trim();
+      if (v && !/^(https:\/\/open\.spotify\.com\/|spotify:)/.test(v)) { toast('Das ist kein Spotify-Link. In Spotify: Teilen → Link kopieren.'); return; }
+      S.settings.spotifyPlaylist = v.split('?')[0];
+      commit([STAMM]); later(); toast(v ? 'Playlist gespeichert' : 'Standard-Playlist aktiv');
+    },
     settingBool: el => { S.settings[el.dataset.k] = el.checked; commit([STAMM]); if (el.dataset.k === 'rir' || el.dataset.k === 'coach') render(); }
   };
   const I = {
@@ -1901,9 +2149,10 @@
     };
     rd.readAsText(f);
   });
-  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); ui.animate = true; render(); });
+  window.addEventListener('focus', () => maybePaste());
   window.addEventListener('resize', debounce(() => { if (route() === 'fortschritt' && !isEditing()) render(); }, 250));
-  document.addEventListener('visibilitychange', () => { updateWake(); if (document.visibilityState === 'visible') { tickRest(); flush(); } });
+  document.addEventListener('visibilitychange', () => { updateWake(); if (document.visibilityState === 'visible') { tickRest(); flush(); maybePaste(); spPoll(); } });
   setInterval(() => {
     const el = $('#elapsed');
     if (el) { const s = curSession(); if (s && s.start) el.textContent = clock((Date.now() - s.start) / 1000); }
@@ -1926,8 +2175,11 @@
     }
   }
   loadLocal();
+  spLoad();
   initRestDom();
   renderTabs();
+  ui.animate = true;
   render();
   initSync();
+  if (spAvailable()) spHandleCallback().then(maybePaste);
 })();
