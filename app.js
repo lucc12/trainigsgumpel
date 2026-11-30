@@ -77,7 +77,9 @@
     left: '<path d="M15 5l-7 7 7 7"/>',
     right: '<path d="M9 5l7 7-7 7"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
-    play: '<path d="M8 5.5v13l10.5-6.5z"/>'
+    play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+    timer: '<circle cx="12" cy="13.5" r="7"/><path d="M12 10v3.5l2.5 1.5M9.5 3h5"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8h.01"/>'
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
   /* Logo: gelbe Hantelscheibe von vorn, „T“ und „G“ links und rechts der Bohrung (gleiche Geometrie wie icon.svg) */
@@ -86,7 +88,7 @@
     + '<circle cx="256" cy="256" r="22" style="fill:var(--bg)"/>'
     + '<rect x="112" y="196" width="96" height="30" style="fill:var(--bg)"/><rect x="145" y="196" width="30" height="122" style="fill:var(--bg)"/>'
     + '<path d="M389.6 230.3 A40 40 0 1 0 399 256 H361" style="fill:none;stroke:var(--bg);stroke-width:30"/></svg>';
-  const APP_VERSION = '1.2';
+  const APP_VERSION = '1.3';
   const IS_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
   const DEVICES = ['Laufband', 'Fahrrad', 'Crosstrainer', 'Stepper', 'Rudergerät'];
 
@@ -104,7 +106,7 @@
   FORMELN.schnitt.f = (w, r) => ['epley', 'brzycki', 'lander', 'lombardi', 'oconnor', 'mayhew', 'wathan'].reduce((a, k) => a + FORMELN[k].f(w, r), 0) / 7;
 
   /* ===================== Daten ===================== */
-  const DEFAULT_SETTINGS = { formula: 'epley', rir: true, step: 2.5, bar: 20, sound: true, vibrate: true, wake: true };
+  const DEFAULT_SETTINGS = { formula: 'epley', rir: true, step: 2.5, bar: 20, sound: true, vibrate: true, wake: true, coach: true };
   const EQUIPMENT = ['Langhantel', 'Kurzhantel', 'Maschine', 'Kabel', 'Körpergewicht', 'beliebig', 'Sonstiges'];
   const REST_OPTIONS = [0, 30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300];
   const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
@@ -329,6 +331,11 @@
           } else if (e.top == null || reps > e.top) { e.top = reps; }
         }
         if (kind === 'cardio') e.top = e.total;
+        // tatsächliche Pause aus den Abhak-Zeitpunkten (Abstand minus ca. 40 s für den Satz selbst)
+        const ats = done.map(x => x.at).filter(Boolean).sort((a, b) => a - b);
+        const gaps = [];
+        for (let k = 1; k < ats.length; k++) { const g = (ats[k] - ats[k - 1]) / 1000 - 40; if (g > 0 && g < 900) gaps.push(g); }
+        if (gaps.length >= 2) e.restAvg = Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length);
         (byEx[it.exId] = byEx[it.exId] || []).push(e);
       }
     }
@@ -390,6 +397,152 @@
       if (!day.rest && day.items.length) return { date: d, day };
     }
     return null;
+  }
+
+  /* ===================== Coach: Vorschläge nach festen Regeln ===================== */
+  /* Gewicht: doppelte Progression im Wiederholungsbereich des Plans. Pause: Abfall der Wdh. und gemessene Pause.
+     Allgemein: Trainingspause, Wochenziel, Verhältnis Druck/Zug/Beine, Rekorde. Regeln stehen auch in den Einstellungen. */
+  const MUSCLE_PUSH = /brust|trizeps|^schulter/i;
+  const MUSCLE_PULL = /rücken|bizeps|hintere schulter/i;
+  const MUSCLE_LEGS = /bein|wade|gesäß|adduktor/i;
+  function targetFor(exId) {
+    for (const d of S.plan) { if (d.rest) continue; const p = d.items.find(x => x.exId === exId); if (p) return { reps: p.reps, rest: p.rest, sets: p.sets }; }
+    const ex = exById(exId);
+    return ex ? { reps: ex.reps, rest: ex.rest, sets: ex.sets } : null;
+  }
+  const roundStep = kg => { const s = S.settings.step || 2.5; return Math.max(0, Math.round(kg / s) * s); };
+  function exerciseAdvice(exId, beforeDate) {
+    const ex = exById(exId);
+    if (!ex || ex.kind === 'cardio') return [];
+    const list = (stats().byEx[exId] || []).filter(e => !beforeDate || e.date < beforeDate);
+    if (!list.length) return [];
+    const L = list[list.length - 1];
+    const tg = targetFor(exId);
+    const r = parseRange(tg ? tg.reps : ex.reps);
+    if (!r) return [];
+    const sets = L.sets;
+    const out = [];
+    if (ex.kind === 'zeit') {
+      if (sets.length >= 2 && sets.every(s => (s.reps || 0) >= r.hi)) out.push({ type: 'up-time', ex, text: `Alle Sätze ${nf(r.hi)} s oder länger gehalten.` });
+      return out;
+    }
+    const kg = Math.max(...sets.map(s => s.kg || 0));
+    const rirs = sets.map(s => s.rir).filter(v => v != null);
+    const minRir = rirs.length ? Math.min(...rirs) : null;
+    const allTop = sets.length >= 2 && sets.every(s => (s.reps || 0) >= r.hi);
+    const below = sets.filter(s => (s.reps || 0) < r.lo).length;
+    const easy = sets.length >= 2 && rirs.length === sets.length && minRir >= 3 && sets.every(s => (s.reps || 0) >= r.lo);
+    // Gewicht
+    if (ex.bw && !kg) {
+      if (allTop) out.push({ type: 'up', ex, text: `Alle Sätze mit ${nf(r.hi)} oder mehr Wdh.`, bwOnly: true });
+    } else if ((allTop && (minRir == null || minRir >= 1)) || easy) {
+      out.push({ type: 'up', ex, kg: roundStep(kg + S.settings.step), from: kg, text: allTop ? `Letztes Mal alle Sätze mit ${nf(r.hi)} oder mehr Wdh.` : `Letztes Mal in jedem Satz noch ${minRir} oder mehr Wdh. Luft.` });
+    } else if (below >= 2 || (below >= 1 && minRir === 0 && (sets[0].reps || 0) < r.lo)) {
+      const to = roundStep(kg * 0.95);
+      if (to < kg) out.push({ type: 'down', ex, kg: to, from: kg, text: `Letztes Mal ${below} ${below === 1 ? 'Satz' : 'Sätze'} unter ${nf(r.lo)} Wdh.` });
+    } else if (list.length >= 3) {
+      const l3 = list.slice(-3);
+      if (l3.every(e => e.top === l3[0].top) && l3[2].topReps <= l3[0].topReps && l3[2].total <= l3[0].total) {
+        out.push({ type: 'stall', ex, kg: roundStep(kg * 0.9), from: kg, text: `Seit 3 Trainings ${kgf(kg)} kg ohne mehr Wdh.` });
+      }
+    }
+    // Pause
+    const rest = tg ? tg.rest : ex.rest;
+    const first = sets[0], last = sets[sets.length - 1];
+    const sameKg = sets.every(s => (s.kg || 0) === (first.kg || 0));
+    if (sets.length >= 3 && sameKg && first.reps && (first.reps - (last.reps || 0)) / first.reps >= 0.25 && rest < 300) {
+      out.push({ type: 'rest-up', ex, rest: Math.min(300, rest + 30), from: rest, text: `Letztes Mal fielen die Wdh. von ${first.reps} auf ${last.reps}.` });
+    } else if (sets.length >= 3 && sameKg && sets.every(s => s.reps === first.reps) && minRir != null && minRir >= 2 && r.hi >= 15 && rest > 60) {
+      out.push({ type: 'rest-down', ex, rest: rest - 15, from: rest, text: 'Letztes Mal alle Sätze gleich stark und noch Luft.' });
+    }
+    if (L.restAvg && rest && L.restAvg > rest + 60) {
+      const real = Math.min(300, Math.round(L.restAvg / 15) * 15);
+      out.push({ type: 'rest-real', ex, rest: real, from: rest, real: L.restAvg, text: `Gemessen hast du im Schnitt ${clock(L.restAvg)} pausiert, geplant sind ${clock(rest)}.` });
+    }
+    return out;
+  }
+  function adviceTip(a) {
+    const n = a.ex.name;
+    switch (a.type) {
+      case 'up': return a.bwOnly
+        ? { prio: 2, kind: 'up', title: `${n}: schwerer machen`, text: `${a.text} Nimm ${kgf(S.settings.step)} kg Zusatzgewicht oder eine schwerere Variante.` }
+        : { prio: 2, kind: 'up', title: `${n}: ${kgf(a.kg)} kg`, text: `${a.text} Beim nächsten Mal von ${kgf(a.from)} auf ${kgf(a.kg)} kg.` };
+      case 'up-time': return { prio: 3, kind: 'up', title: `${n}: länger halten`, text: `${a.text} Versuch 15 s mehr oder eine schwerere Variante.` };
+      case 'down': return { prio: 2, kind: 'down', title: `${n}: ${kgf(a.kg)} kg`, text: `${a.text} Bleib bei ${kgf(a.from)} kg oder geh auf ${kgf(a.kg)} kg, bis alle Sätze im Bereich liegen.` };
+      case 'stall': return { prio: 3, kind: 'down', title: `${n}: Stillstand`, text: `${a.text} Mach eine leichtere Woche mit ${kgf(a.kg)} kg und steigere dann wieder, oder tausch die Übung für 4 Wochen.` };
+      case 'rest-up': return { prio: 3, kind: 'rest', title: `${n}: Pause ${clock(a.rest)}`, text: `${a.text} Mit 30 s mehr Pause schaffst du in den letzten Sätzen mehr Wdh.`, act: { ex: a.ex.id, rest: a.rest } };
+      case 'rest-down': return { prio: 5, kind: 'rest', title: `${n}: Pause ${clock(a.rest)}`, text: `${a.text} 15 s weniger Pause reichen und sparen Zeit.`, act: { ex: a.ex.id, rest: a.rest } };
+      case 'rest-real': return { prio: 4, kind: 'rest', title: `${n}: Pause ${clock(a.rest)}`, text: `${a.text} Stell den Timer auf deine echte Pause oder starte früher in den nächsten Satz.`, act: { ex: a.ex.id, rest: a.rest } };
+      default: return null;
+    }
+  }
+  function coachTips() {
+    const t = today();
+    const tips = [];
+    const st = stats();
+    const trained = Object.keys(S.sessions).filter(d => sessionTotals(S.sessions[d]).sets).sort();
+    // lange Pause
+    if (trained.length) {
+      const gap = Math.round((fromIso(t) - fromIso(trained[trained.length - 1])) / 864e5);
+      if (gap >= 10) tips.push({ prio: 1, kind: 'info', title: `${gap} Tage ohne Training`, text: 'Steig mit etwa 10 % weniger Gewicht ein und steigere dich über zwei Trainings wieder.' });
+    }
+    // Übungen des nächsten Trainings
+    const wd = wdIdx(t);
+    const todayDay = S.plan[wd];
+    const next = S.sessions[t] ? nextTraining(t) : (!todayDay.rest && todayDay.items.length ? { date: t, day: todayDay } : nextTraining(t));
+    const exIds = next ? [...new Set(next.day.items.map(p => p.exId))] : Object.keys(st.byEx);
+    for (const id of exIds) for (const a of exerciseAdvice(id, next ? next.date : null)) { const tip = adviceTip(a); if (tip) tips.push(tip); }
+    // Wochenziel
+    const mon = addDays(t, -wd);
+    let plannedPast = 0, plannedAll = 0, done = 0;
+    const open = [];
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(mon, i);
+      const planned = !S.plan[i].rest && S.plan[i].items.length > 0;
+      const did = !!(S.sessions[d] && sessionTotals(S.sessions[d]).sets);
+      if (planned) plannedAll++;
+      if (planned && i < wd) plannedPast++;
+      if (did) done++;
+      if (planned && !did && i >= wd) open.push(`${WDK[i]} ${S.plan[i].focus}`);
+    }
+    if (plannedAll && done >= plannedAll) tips.push({ prio: 6, kind: 'good', title: 'Wochenziel geschafft', text: `${done} von ${plannedAll} Einheiten in KW ${isoWeek(t)}.` });
+    else if (plannedPast > done) tips.push({ prio: 4, kind: 'info', title: `Diese Woche ${done} von ${plannedAll}`, text: open.length ? `Noch offen: ${open.join(', ')}. Ein verpasstes Training kannst du am nächsten Ruhetag nachholen.` : 'Die geplanten Tage sind vorbei. Nächste Woche neu angreifen.' });
+    // Verhältnis Druck, Zug, Beine (letzte 4 Wochen, Sätze)
+    const from = addDays(t, -28);
+    let push = 0, pull = 0, legs = 0;
+    for (const [d, s] of Object.entries(S.sessions)) {
+      if (d < from) continue;
+      for (const it of s.items) {
+        const ex = exById(it.exId); if (!ex || ex.kind !== 'kraft') continue;
+        const n = it.sets.filter(x => x.done).length;
+        if (MUSCLE_PULL.test(ex.muscle)) pull += n; else if (MUSCLE_PUSH.test(ex.muscle)) push += n; else if (MUSCLE_LEGS.test(ex.muscle)) legs += n;
+      }
+    }
+    if (push + pull >= 20 && pull < push * 0.7) tips.push({ prio: 4, kind: 'info', title: 'Mehr Zug-Übungen', text: `In 4 Wochen ${push} Sätze Brust, Schulter, Trizeps, aber nur ${pull} Sätze Rücken und Bizeps. Ein Satz mehr Latzug oder Rudern gleicht das aus.` });
+    else if (push + pull >= 20 && push < pull * 0.7) tips.push({ prio: 4, kind: 'info', title: 'Mehr Druck-Übungen', text: `In 4 Wochen ${pull} Sätze Rücken und Bizeps, aber nur ${push} Sätze Brust, Schulter, Trizeps.` });
+    if (push + pull + legs >= 30 && legs < (push + pull) * 0.4) tips.push({ prio: 4, kind: 'info', title: 'Beine kommen zu kurz', text: `In 4 Wochen ${legs} Sätze Beine gegen ${push + pull} Sätze Oberkörper.` });
+    // Körpergewicht fehlt
+    if (!Object.keys(S.body).length && Object.keys(st.byEx).some(id => { const e = exById(id); return e && e.bw && e.kind === 'kraft'; })) {
+      tips.push({ prio: 5, kind: 'info', title: 'Körpergewicht fehlt', text: 'Trag es im Kalender ein, dann rechnet die App bei Körpergewichtsübungen 1RM und Volumen richtig.' });
+    }
+    // Rekorde dieser Woche
+    const prW = st.prs.filter(p => p.date >= mon);
+    if (prW.length) tips.push({ prio: 6, kind: 'good', title: `${prW.length} ${prW.length === 1 ? 'neuer Rekord' : 'neue Rekorde'} diese Woche`, text: [...new Set(prW.map(p => (exById(p.exId) || {}).name).filter(Boolean))].join(', ') + '.' });
+    return tips.sort((a, b) => a.prio - b.prio);
+  }
+  const TIP_ICON = { up: 'up', down: 'down', rest: 'timer', info: 'info', good: 'check' };
+  function tipRow(tip) {
+    return `<div class="tip"><span class="tip-ic k-${tip.kind}">${ic(TIP_ICON[tip.kind] || 'info', 's')}</span>
+      <div class="tip-body"><b>${esc(tip.title)}</b><p>${esc(tip.text)}</p>
+      ${tip.act ? `<button class="tip-btn" type="button" data-act="coachRest" data-ex="${esc(tip.act.ex)}" data-rest="${tip.act.rest}">Pause im Plan auf ${clock(tip.act.rest)}</button>` : ''}</div></div>`;
+  }
+  function coachSection() {
+    if (!S.settings.coach) return '';
+    const tips = coachTips();
+    const shown = ui.coachAll ? tips : tips.slice(0, 3);
+    return `<section class="section"><div class="sec-head"><p class="eyebrow">Coach</p>${tips.length > 3 ? `<button class="link-btn" type="button" data-act="coachMore">${ui.coachAll ? 'Weniger' : `Alle ${tips.length}`}</button>` : ''}</div>
+      ${tips.length ? `<div class="tips">${shown.map(tipRow).join('')}</div>` : `<p class="hint">${Object.keys(S.sessions).length ? 'Gerade nichts zu verbessern. Weiter so.' : 'Nach den ersten Trainings kommen hier Vorschläge zu Gewicht, Pausen und deiner Trainingswoche.'}</p>`}
+    </section>`;
   }
 
   /* ===================== Darstellung einzelner Werte ===================== */
@@ -535,6 +688,8 @@
         <button class="btn btn-block" type="button" data-act="startPick" data-date="${t}">Trotzdem trainieren</button>
       </section>`);
     }
+
+    out.push(coachSection());
 
     // Wochenleiste
     const mon = addDays(t, -wd);
@@ -706,12 +861,25 @@
     if (ex.setup) info.push(`<span>Einstellung: <b>${esc(ex.setup)}</b></span>`);
     if (ex.note) info.push(`<span>${esc(ex.note)}</span>`);
 
-    let nudge = '';
-    const r = parseRange(it.target.reps);
-    if (ex.kind === 'kraft' && !ex.bw && pb.last && r && !doneN && !ui.bumped[it.id] &&
-      pb.last.sets.length >= it.target.sets && pb.last.sets.every(x => (x.reps || 0) >= r.hi)) {
-      nudge = `<div class="nudge"><span>Letztes Mal alle Sätze mit ${nf(r.hi)} oder mehr Wdh. Zeit für mehr Gewicht.</span><button type="button" data-act="bump" data-item="${it.id}">+${kgf(S.settings.step)} kg</button></div>`;
+    // Coach-Hinweise zu dieser Übung (Gewicht nur vor dem ersten Satz, Pause solange sie noch nicht passt)
+    const nudges = [];
+    if (S.settings.coach) {
+      const planKg = it.sets[0] ? it.sets[0].kg : null;
+      for (const a of exerciseAdvice(it.exId, s.date)) {
+        if (nudges.length >= 2) break;
+        if ((a.type === 'up' || a.type === 'down' || a.type === 'stall') && !doneN && !ui.bumped[it.id]) {
+          if (a.kg == null) { nudges.push(`<div class="nudge"><span>${esc(adviceTip(a).text)}</span></div>`); continue; }
+          if (planKg === a.kg) continue;
+          const label = a.type === 'up' ? `${a.text} Zeit für mehr Gewicht.` : a.type === 'down' ? `${a.text} Etwas leichter, damit alle Sätze im Bereich liegen.` : `${a.text} Eine leichtere Woche bringt dich wieder in Gang.`;
+          nudges.push(`<div class="nudge"><span>${esc(label)}</span><button type="button" data-act="coachKg" data-item="${it.id}" data-kg="${a.kg}">${kgf(a.kg)} kg</button></div>`);
+        } else if (a.type === 'up-time' && !doneN) {
+          nudges.push(`<div class="nudge"><span>${esc(adviceTip(a).text)}</span></div>`);
+        } else if (a.type.startsWith('rest') && it.rest !== a.rest) {
+          nudges.push(`<div class="nudge nudge-rest"><span>${esc(adviceTip(a).text)}</span><button type="button" data-act="coachRestItem" data-item="${it.id}" data-rest="${a.rest}">Pause ${clock(a.rest)}</button></div>`);
+        }
+      }
     }
+    const nudge = nudges.join('');
 
     const rows = it.sets.map((st, i) => {
       const cls = st.done ? 'is-done' : 'is-todo';
@@ -827,7 +995,7 @@
     }
     if (!target) return null;
     const ex = exById(target.it.exId);
-    return { name: ex ? ex.name : target.it.name, n: target.i + 1, val: setText(ex, target.it.sets[target.i]) };
+    return { name: ex ? ex.name : target.it.name, n: target.i + 1, val: setText(ex, target.it.sets[target.i]), itemId: target.it.id };
   }
 
   /* ---------- Pausen-Overlay ---------- */
@@ -842,9 +1010,10 @@
     </div>`;
     $('#rest').addEventListener('click', e => { if (e.target.id === 'rest') A.restMin(); });
   }
-  function startRest(sec, next) {
+  function startRest(sec, next, note) {
     rest.total = sec; rest.endAt = Date.now() + sec * 1000; rest.min = false; rest.over = false; rest.next = next;
-    $('#restNext').innerHTML = next ? `Als Nächstes: <b>${esc(next.name)} · Satz ${next.n}</b><br>${esc(next.val)}` : 'Letzter Satz geschafft.';
+    $('#restNext').innerHTML = (next ? `Als Nächstes: <b>${esc(next.name)} · Satz ${next.n}</b><br>${esc(next.val)}` : 'Letzter Satz geschafft.')
+      + (note ? `<br><span style="color:var(--rest)">${esc(note)}</span>` : '');
     showRest();
     clearInterval(rest.timer);
     rest.timer = setInterval(tickRest, 250);
@@ -1089,6 +1258,7 @@
         <div class="kpi"><span>Bestes 1RM</span><b>${kraft && b.rm ? nf(b.rm, 1) : '–'}</b><small>${kraft ? (ex.bw && !Object.keys(S.body).length ? 'Körpergewicht fehlt' : 'kg geschätzt') : 'nur bei Kraft'}</small></div>
         <div class="kpi"><span>Seit Start</span><b class="${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}">${delta == null ? '–' : (delta > 0 ? '+' : '') + nf(delta, 1) + ' %'}</b><small>${list.length} Trainingstage</small></div>
       </div>
+      ${S.settings.coach ? (() => { const tl = exerciseAdvice(ex.id).map(adviceTip).filter(Boolean); return tl.length ? `<div class="tips">${tl.map(tipRow).join('')}</div>` : ''; })() : ''}
       ${metrics.length > 1 ? `<div class="seg" role="group" aria-label="Kennzahl">${metrics.map(([k, l]) => `<button type="button" data-act="progMetric" data-v="${k}" aria-pressed="${ui.prog.metric === k}">${l}</button>`).join('')}</div>` : ''}
       <div class="card" style="padding:14px 12px 10px">${pts.length ? chartSvg(pts, { unit, id: 'ex' }) : '<p class="hint">Im gewählten Zeitraum gibt es keine Werte.</p>'}</div>
       <div class="seg" role="group" aria-label="Zeitraum">${[['3m', '3 Monate'], ['6m', '6 Monate'], ['1j', '1 Jahr'], ['alle', 'Alles']].map(([k, l]) => `<button type="button" data-act="progRange" data-v="${k}" aria-pressed="${ui.prog.range === k}">${l}</button>`).join('')}</div>
@@ -1231,6 +1401,13 @@
         <label class="toggle"><span class="toggle-text">Ton am Pausenende<small>drei kurze Töne</small></span><input type="checkbox" id="setSound" data-chg="settingBool" data-k="sound" ${s.sound ? 'checked' : ''}></label>
         <label class="toggle"><span class="toggle-text">Vibration am Pausenende<small>nur auf Geräten, die das können</small></span><input type="checkbox" id="setVib" data-chg="settingBool" data-k="vibrate" ${s.vibrate ? 'checked' : ''}></label>
         <label class="toggle"><span class="toggle-text">Bildschirm anlassen<small>während ein Training läuft</small></span><input type="checkbox" id="setWake" data-chg="settingBool" data-k="wake" ${s.wake ? 'checked' : ''}></label>
+      </div></section>
+    <section class="section"><p class="eyebrow">Coach</p>
+      <label class="toggle"><span class="toggle-text">Coach-Vorschläge zeigen<small>auf der Startseite, im Training und im Fortschritt</small></span><input type="checkbox" id="setCoach" data-chg="settingBool" data-k="coach" ${s.coach ? 'checked' : ''}></label>
+      <div class="hint small rules">
+        <p><b>Gewicht:</b> Schaffst du in allen Sätzen das obere Ende deines Wiederholungsbereichs (bei RIR 1 oder mehr) oder hast überall noch 3+ Wdh. Luft, schlägt der Coach +${kgf(s.step)} kg vor. Liegen 2 Sätze unter dem Bereich, rät er zu etwa 5 % weniger. Drei Trainings mit gleichem Gewicht und ohne mehr Wdh. gelten als Stillstand, dann schlägt er eine leichtere Woche mit etwa 10 % weniger vor.</p>
+        <p><b>Pause:</b> Fallen die Wdh. vom ersten zum letzten Satz um ein Viertel oder mehr, schlägt er 30 s mehr vor; im Training gibt der Timer dann direkt 30 s dazu. Sind bei 15+ Wdh. alle Sätze gleich stark mit Luft, reichen 15 s weniger. Pausierst du im Schnitt über eine Minute länger als geplant (gemessen an den Abhak-Zeiten), schlägt er deine echte Pause vor.</p>
+        <p><b>Allgemein:</b> Hinweis nach 10 Tagen ohne Training, Stand beim Wochenziel, Verhältnis der Sätze für Brust/Schulter/Trizeps zu Rücken/Bizeps und Oberkörper zu Beinen in den letzten 4 Wochen, neue Rekorde.</p>
       </div></section>
     <section class="section"><p class="eyebrow">1RM-Schätzung</p>
       <label class="field"><span>Formel</span><select class="input" id="setFormula" data-chg="settingStr" data-k="formula">${Object.entries(FORMELN).map(([k, f]) => `<option value="${k}" ${k === s.formula ? 'selected' : ''}>${f.name}</option>`).join('')}</select></label>
@@ -1397,6 +1574,7 @@
       const pb = bestOf(it.exId, s.date);
       const was = st.done;
       st.done = true;
+      if (!was && s.status === 'laufend') st.at = Date.now();
       // Gewicht auf die folgenden, noch nicht angefassten Sätze übernehmen
       for (let k = i + 1; k < it.sets.length; k++) { const nx = it.sets[k]; if (!nx.done && !nx.t) nx.kg = st.kg; }
       delete ui.activeSet[it.id];
@@ -1412,7 +1590,14 @@
       }
       render();
       const next = nextWorkLabel(s, it, i);
-      if (!was && s.status === 'laufend' && it.rest > 0 && next) startRest(it.rest, next);
+      // Coach im Satz: fallen die Wdh. gegenüber Satz 1 um 30 % oder mehr, gibt es 30 s mehr Pause
+      let restSec = it.rest, note = '';
+      const s1 = it.sets[0];
+      if (S.settings.coach && ex.kind === 'kraft' && i > 0 && s1.done && s1.reps && (st.kg || 0) === (s1.kg || 0) && (s1.reps - st.reps) / s1.reps >= 0.3 && next && next.itemId === it.id) {
+        restSec = it.rest + 30;
+        note = `+30 s, weil die Wdh. von ${s1.reps} auf ${st.reps} gefallen sind`;
+      }
+      if (!was && s.status === 'laufend' && it.rest > 0 && next) startRest(restSec, next, note);
       else if (!next && !was) toast('Alle Sätze geschafft. Training beenden nicht vergessen.');
     },
     bump: d => {
@@ -1546,6 +1731,29 @@
         commit([STAMM]); closeSheet(); render();
       });
     },
+    coachMore: () => { ui.coachAll = !ui.coachAll; render(); },
+    coachRest: d => {
+      const rs = Number(d.rest);
+      const ex = exById(d.ex); if (!ex) return;
+      let n = 0;
+      for (const day of S.plan) for (const p of day.items) if (p.exId === ex.id) { p.rest = rs; n++; }
+      if (!n) ex.rest = rs;
+      commit([STAMM]); render(); toast(`Pause für ${ex.name} auf ${clock(rs)} gesetzt`);
+    },
+    coachKg: d => {
+      const it = findItem(d.item); if (!it) return;
+      const kg = Number(d.kg);
+      for (const st of it.sets) if (!st.done) st.kg = kg;
+      ui.bumped[it.id] = true;
+      commit([logDoc(curSession().date)]); render();
+    },
+    coachRestItem: d => {
+      const it = findItem(d.item); if (!it) return;
+      const rs = Number(d.rest);
+      it.rest = rs;
+      for (const day of S.plan) for (const p of day.items) if (p.exId === it.exId) p.rest = rs;
+      commit([logDoc(curSession().date), STAMM]); render(); toast(`Pause auf ${clock(rs)} gesetzt, auch im Plan`);
+    },
     homeMetric: d => { ui.homeMetric = d.v; render(); },
     homeWeek: d => { ui.homeWeek = Number(d.i); render(); },
     progShow: d => { ui.prog.exId = d.id; if (route() !== 'fortschritt') go('fortschritt'); else { render(); window.scrollTo({ top: 0 }); } },
@@ -1652,7 +1860,7 @@
     exSort: el => { ui.ex.sort = el.value; render(); },
     setting: el => { S.settings[el.dataset.k] = Number(el.value); commit([STAMM]); later(); },
     settingStr: el => { S.settings[el.dataset.k] = el.value; commit([STAMM]); render(); },
-    settingBool: el => { S.settings[el.dataset.k] = el.checked; commit([STAMM]); if (el.dataset.k === 'rir') render(); }
+    settingBool: el => { S.settings[el.dataset.k] = el.checked; commit([STAMM]); if (el.dataset.k === 'rir' || el.dataset.k === 'coach') render(); }
   };
   const I = {
     exSearch: el => { ui.ex.q = el.value; filterRows($('#view'), el.value); },

@@ -380,6 +380,24 @@ body.no-tabs .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 68
 .tab span { font-stretch: 100%; }
 .device-row { display: flex; flex-wrap: wrap; gap: 6px; }
 
+/* Coach */
+.tips { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.tip { display: grid; grid-template-columns: 32px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.tip-ic { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; }
+.tip-ic.k-up { background: var(--accent-soft); color: var(--accent); }
+.tip-ic.k-down { background: var(--danger-soft); color: var(--danger); }
+.tip-ic.k-rest { background: var(--rest-soft); color: var(--rest); }
+.tip-ic.k-good { background: var(--done-soft); color: var(--done); }
+.tip-ic.k-info { background: var(--surface-3); color: var(--fg-2); }
+.tip-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.tip-body b { font-weight: 700; font-size: 15px; }
+.tip-body p { margin: 0; color: var(--muted); font-size: 14px; }
+.tip-btn { margin-top: 6px; min-height: 34px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--rest); background: none; color: var(--rest); font-weight: 600; font-size: 14px; }
+.nudge-rest { background: var(--rest-soft); }
+.nudge-rest button { border-color: var(--rest); color: var(--rest); }
+.rules p { margin: 0 0 8px; }
+.rules b { color: var(--fg); }
+
 @media (min-width: 720px) {
   .view { padding-top: 26px; }
 }
