@@ -88,7 +88,7 @@
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
   /* Logo von Lucas (logo.webp, daraus icon-192.png usw.) */
   const MARK = '<img class="mark" src="icon-192.png" alt="" width="34" height="34">';
-  const APP_VERSION = '1.6';
+  const APP_VERSION = '1.7';
   const IS_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
   const DEVICES = ['Laufband', 'Fahrrad', 'Crosstrainer', 'Stepper', 'Rudergerät'];
 
@@ -106,7 +106,7 @@
   FORMELN.schnitt.f = (w, r) => ['epley', 'brzycki', 'lander', 'lombardi', 'oconnor', 'mayhew', 'wathan'].reduce((a, k) => a + FORMELN[k].f(w, r), 0) / 7;
 
   /* ===================== Daten ===================== */
-  const DEFAULT_SETTINGS = { formula: 'epley', rir: true, step: 2.5, bar: 20, sound: true, vibrate: true, wake: true, coach: true, hidden: [], spotifyPlaylist: '' };
+  const DEFAULT_SETTINGS = { formula: 'epley', rir: true, step: 2.5, bar: 20, sound: true, vibrate: true, wake: true, coach: true, warmup: true, hidden: [], spotifyPlaylist: '' };
   const EQUIPMENT = ['Langhantel', 'Kurzhantel', 'Maschine', 'Kabel', 'Körpergewicht', 'beliebig', 'Sonstiges'];
   const REST_OPTIONS = [0, 30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300];
   const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
@@ -312,7 +312,7 @@
     for (const date of dates) {
       const s = S.sessions[date];
       for (const it of s.items) {
-        const done = it.sets.filter(x => x.done);
+        const done = it.sets.filter(x => x.done && !x.w);
         if (!done.length) continue;
         const ex = exById(it.exId);
         const kind = ex ? ex.kind : 'kraft';
@@ -371,8 +371,8 @@
     let sets = 0, vol = 0, exN = 0, planned = 0;
     for (const it of s.items) {
       const ex = exById(it.exId);
-      const done = it.sets.filter(x => x.done);
-      planned += it.sets.length;
+      const done = it.sets.filter(x => x.done && !x.w);
+      planned += it.sets.filter(x => !x.w).length;
       if (done.length) exN++;
       sets += done.length;
       if (ex && ex.kind === 'kraft') for (const st of done) { const l = effLoad(ex, st.kg, s.date); if (l) vol += l * (st.reps || 0); }
@@ -1035,17 +1035,39 @@
     out.push(`<button class="btn btn-danger btn-block" type="button" data-act="delSession" data-date="${s.date}">${ic('trash', 's')} Training löschen</button>`);
     return out.join('');
   }
+  /* Aufwärmsätze: vor der ersten Übung einer Muskelgruppe mit 20 kg oder mehr und bis zu 12 Wdh. */
+  function warmupFor(it, s) {
+    const ex = exById(it.exId);
+    if (!S.settings.warmup || !ex || ex.kind !== 'kraft' || ex.bw) return null;
+    if (it.sets.some(x => x.w || x.done)) return null;
+    const work = it.sets.find(x => !x.w);
+    const kg = work && work.kg;
+    const r = parseRange(it.target.reps);
+    if (!kg || kg < 20 || !r || r.lo > 12) return null;
+    const grp = m => String(m || '').toLowerCase().split(/[\s/]/)[0];
+    const idx = s.items.indexOf(it);
+    if (s.items.slice(0, idx).some(o => { const e = exById(o.exId); return e && e.kind === 'kraft' && grp(e.muscle) === grp(ex.muscle); })) return null;
+    const step = S.settings.step || 2.5;
+    const rnd = v => Math.max(step, Math.round(v / step) * step);
+    const out = [{ kg: rnd(kg * 0.5), reps: 10 }];
+    const b = rnd(kg * 0.75);
+    if (kg >= 40 && b > out[0].kg && b < kg) out.push({ kg: b, reps: 5 });
+    return out;
+  }
+  const setLabel = (it, i) => it.sets[i] && it.sets[i].w ? 'Aufwärmsatz' : `Satz ${it.sets.slice(0, i + 1).filter(x => !x.w).length}`;
+
   function itemCard(s, it, idx) {
     const ex = exById(it.exId) || { name: it.name || 'Übung', kind: 'kraft', muscle: '', equipment: '', bw: false };
     const open = ui.openItem === it.id;
-    const doneN = it.sets.filter(x => x.done).length;
-    const complete = doneN === it.sets.length && it.sets.length > 0;
+    const workSets = it.sets.filter(x => !x.w);
+    const doneN = workSets.filter(x => x.done).length;
+    const complete = doneN === workSets.length && workSets.length > 0;
     const ai = activeIdx(it);
     const pb = bestOf(it.exId, s.date);
     const head = `<button class="ex-head" type="button" data-act="toggleItem" data-item="${it.id}" aria-expanded="${open}">
         <span class="grow"><span class="ex-name">${esc(ex.name)}</span>
         <span class="ex-sub">${esc(targetText(it.target.sets, it.target.reps, ex.kind))}${it.rest ? ' · Pause ' + clock(it.rest) : ''}${ex.muscle ? ' · ' + esc(ex.muscle) : ''}</span></span>
-        <span class="ex-count ${complete ? 'full' : ''}">${doneN}/${it.sets.length}</span></button>`;
+        <span class="ex-count ${complete ? 'full' : ''}">${doneN}/${workSets.length}</span></button>`;
     if (!open) return `<article class="ex-card ${complete ? 'is-complete' : ''}">${head}</article>`;
 
     const info = [];
@@ -1057,7 +1079,7 @@
     // Coach-Hinweise zu dieser Übung (Gewicht nur vor dem ersten Satz, Pause solange sie noch nicht passt)
     const nudges = [];
     if (S.settings.coach) {
-      const planKg = it.sets[0] ? it.sets[0].kg : null;
+      const planKg = workSets[0] ? workSets[0].kg : null;
       for (const a of exerciseAdvice(it.exId, s.date)) {
         if (nudges.length >= 2) break;
         if ((a.type === 'up' || a.type === 'down' || a.type === 'stall') && !doneN && !ui.bumped[it.id]) {
@@ -1072,14 +1094,18 @@
         }
       }
     }
+    const wu = warmupFor(it, s);
+    if (wu) nudges.unshift(`<div class="nudge nudge-warm"><span>Aufwärmen empfohlen: ${wu.map(w => `${kgf(w.kg)} kg × ${w.reps}`).join(' · ')}</span><button type="button" data-act="addWarmup" data-item="${it.id}">Einfügen</button></div>`);
     const nudge = nudges.join('');
 
+    let workNo = 0;
     const rows = it.sets.map((st, i) => {
-      const cls = st.done ? 'is-done' : 'is-todo';
-      const pr = st.done && pb.n && ex.kind === 'kraft' && st.kg != null && pb.top != null && (st.kg > pb.top || (st.kg === pb.top && (st.reps || 0) > pb.reps));
-      const rir = ex.kind === 'kraft' && st.rir != null ? `RIR ${st.rir}` : '';
+      const cls = (st.done ? 'is-done' : 'is-todo') + (st.w ? ' is-warm' : '');
+      if (!st.w) workNo++;
+      const pr = !st.w && st.done && pb.n && ex.kind === 'kraft' && st.kg != null && pb.top != null && (st.kg > pb.top || (st.kg === pb.top && (st.reps || 0) > pb.reps));
+      const rir = st.w ? 'Aufwärmen' : ex.kind === 'kraft' && st.rir != null ? `RIR ${st.rir}` : '';
       return `<li class="set ${cls} ${i === ai ? 'is-active' : ''} ${ui.justDone === it.id + '-' + i ? 'just-done' : ''}" data-act="pickSet" data-item="${it.id}" data-i="${i}" data-row="${it.id}-${i}">
-        <span class="set-n">${i + 1}</span><span class="set-v">${esc(setText(ex, st))}${pr ? ' <span class="badge badge-pr">PR</span>' : ''}</span>
+        <span class="set-n">${st.w ? 'A' : workNo}</span><span class="set-v">${esc(setText(ex, st))}${pr ? ' <span class="badge badge-pr">PR</span>' : ''}</span>
         <span class="set-r">${rir}</span><span class="set-c">${ic('check', 's')}</span></li>`;
     }).join('');
 
@@ -1109,7 +1135,7 @@
       editor = `<div class="editor">
         <div class="steppers" style="${isK ? '' : 'grid-template-columns:1fr'}">${kgStepper}${repStepper}</div>
         ${devices}${rir}${plates}
-        <button class="btn btn-primary btn-block" type="button" data-act="doneSet" data-item="${it.id}">${st.done ? `Satz ${ai + 1} speichern` : `Satz ${ai + 1} abhaken`}</button>
+        <button class="btn btn-primary btn-block" type="button" data-act="doneSet" data-item="${it.id}">${esc(setLabel(it, ai))} ${st.done ? 'speichern' : 'abhaken'}</button>
       </div>`;
     }
     const note = (ui.noteOpen[it.id] || it.note) ? `<label class="field"><span>Notiz zur Übung</span><textarea class="input" id="note-${it.id}" data-chg="itemNote" data-item="${it.id}" placeholder="z. B. Griff eng, Sitz 4">${esc(it.note || '')}</textarea></label>` : '';
@@ -1188,7 +1214,7 @@
     }
     if (!target) return null;
     const ex = exById(target.it.exId);
-    return { name: ex ? ex.name : target.it.name, n: target.i + 1, val: setText(ex, target.it.sets[target.i]), itemId: target.it.id };
+    return { name: ex ? ex.name : target.it.name, label: setLabel(target.it, target.i), val: setText(ex, target.it.sets[target.i]), itemId: target.it.id };
   }
 
   /* ---------- Pausen-Overlay ---------- */
@@ -1205,7 +1231,7 @@
   }
   function startRest(sec, next, note) {
     rest.total = sec; rest.endAt = Date.now() + sec * 1000; rest.min = false; rest.over = false; rest.next = next;
-    $('#restNext').innerHTML = (next ? `Als Nächstes: <b>${esc(next.name)} · Satz ${next.n}</b><br>${esc(next.val)}` : 'Letzter Satz geschafft.')
+    $('#restNext').innerHTML = (next ? `Als Nächstes: <b>${esc(next.name)} · ${esc(next.label)}</b><br>${esc(next.val)}` : 'Letzter Satz geschafft.')
       + (note ? `<br><span style="color:var(--rest)">${esc(note)}</span>` : '');
     showRest();
     clearInterval(rest.timer);
@@ -1306,14 +1332,14 @@
     if (s) {
       const tot = sessionTotals(s);
       const pm = stats().prMap;
-      const items = s.items.filter(it => it.sets.some(x => x.done));
+      const items = s.items.filter(it => it.sets.some(x => x.done && !x.w));
       out.push(`<div class="card">
         <div class="sec-head"><h3 class="display m" style="flex:1">${esc(s.focus)}</h3>${s.status === 'laufend' ? '<span class="badge badge-live">läuft</span>' : '<span class="badge badge-done">erledigt</span>'}</div>
         <div class="meta num">${s.start && s.end ? `<span><b>${minutes(s.end - s.start)}</b> min</span>` : ''}<span><b>${tot.sets}</b> Sätze</span><span><b>${nf(Math.round(tot.vol))}</b> kg Volumen</span></div>
         ${items.length ? `<div class="list">${items.map(it => {
           const ex = exById(it.exId);
           const pr = pm[date + '|' + it.exId];
-          return `<div class="day-ex"><span class="name">${esc(ex ? ex.name : it.name)}${pr ? ` <span class="badge badge-pr">${PR_LABEL[pr]}</span>` : ''}</span><span class="vals">${it.sets.filter(x => x.done).map(x => esc(setText(ex, x))).join(' · ')}</span></div>`;
+          return `<div class="day-ex"><span class="name">${esc(ex ? ex.name : it.name)}${pr ? ` <span class="badge badge-pr">${PR_LABEL[pr]}</span>` : ''}</span><span class="vals">${it.sets.filter(x => x.done && !x.w).map(x => esc(setText(ex, x))).join(' · ')}</span></div>`;
         }).join('')}</div>` : '<p class="hint">Noch kein Satz abgehakt.</p>'}
         ${s.note ? `<p class="hint">${esc(s.note)}</p>` : ''}
         <div class="btn-row"><button class="btn" type="button" data-act="openTraining" data-date="${date}">${s.status === 'laufend' ? 'Weiter trainieren' : 'Bearbeiten'}</button>
@@ -1595,6 +1621,7 @@
         <label class="toggle"><span class="toggle-text">Ton am Pausenende<small>drei kurze Töne</small></span><input type="checkbox" id="setSound" data-chg="settingBool" data-k="sound" ${s.sound ? 'checked' : ''}></label>
         <label class="toggle"><span class="toggle-text">Vibration am Pausenende<small>nur auf Geräten, die das können</small></span><input type="checkbox" id="setVib" data-chg="settingBool" data-k="vibrate" ${s.vibrate ? 'checked' : ''}></label>
         <label class="toggle"><span class="toggle-text">Bildschirm anlassen<small>während ein Training läuft</small></span><input type="checkbox" id="setWake" data-chg="settingBool" data-k="wake" ${s.wake ? 'checked' : ''}></label>
+        <label class="toggle"><span class="toggle-text">Aufwärmsätze vorschlagen<small>vor der ersten Übung einer Muskelgruppe ab 20 kg: 50 % × 10, ab 40 kg dazu 75 % × 5</small></span><input type="checkbox" id="setWarm" data-chg="settingBool" data-k="warmup" ${s.warmup ? 'checked' : ''}></label>
       </div></section>
     <section class="section"><p class="eyebrow">Spotify</p>
       <label class="field"><span>Gym-Playlist (in Spotify: Teilen → Link kopieren; leer = ${esc(SPV().playlistName || 'Standard')})</span>
@@ -1716,10 +1743,12 @@
       for (const it of s.items) {
         const ex = exById(it.exId);
         const kind = ex ? ex.kind : 'kraft';
+        let n = 0;
         it.sets.forEach((st, i) => {
+          if (!st.w) n++;
           if (!st.done) return;
-          const load = kind === 'kraft' ? effLoad(ex, st.kg, date) : null;
-          rows.push([de, s.focus, ex ? ex.name : it.name, i + 1, kind === 'kraft' ? dec(st.kg) : '', dec(st.reps), kind === 'kraft' ? 'Wdh.' : kind === 'zeit' ? 's' : 'min',
+          const load = kind === 'kraft' && !st.w ? effLoad(ex, st.kg, date) : null;
+          rows.push([de, s.focus, ex ? ex.name : it.name, st.w ? 'Aufwärmen' : n, kind === 'kraft' ? dec(st.kg) : '', dec(st.reps), kind === 'kraft' ? 'Wdh.' : kind === 'zeit' ? 's' : 'min',
             kind === 'kraft' && st.rir != null ? st.rir : '', load ? dec(e1rm(load, st.reps, st.rir)) : '', load ? dec(load * (st.reps || 0)) : '', st.dev || '', i === 0 ? it.note || '' : '']);
         });
       }
@@ -1786,7 +1815,7 @@
       if (!was && s.status === 'laufend') st.at = Date.now();
       ui.justDone = it.id + '-' + i;
       // Gewicht auf die folgenden, noch nicht angefassten Sätze übernehmen
-      for (let k = i + 1; k < it.sets.length; k++) { const nx = it.sets[k]; if (!nx.done && !nx.t) nx.kg = st.kg; }
+      if (!st.w) for (let k = i + 1; k < it.sets.length; k++) { const nx = it.sets[k]; if (!nx.done && !nx.t && !nx.w) nx.kg = st.kg; }
       delete ui.activeSet[it.id];
       if (!it.sets.some(x => !x.done)) {
         const nx = s.items.find(x => x.sets.some(y => !y.done));
@@ -1794,7 +1823,7 @@
       }
       if (s.status === 'laufend' && !s.start) s.start = Date.now();
       commit([logDoc(s.date)]);
-      if (pb.n && ex.kind === 'kraft' && st.kg != null && pb.top != null) {
+      if (!st.w && pb.n && ex.kind === 'kraft' && st.kg != null && pb.top != null) {
         if (st.kg > pb.top && !ui.prSeen[it.id + 'kg' + st.kg]) { ui.prSeen[it.id + 'kg' + st.kg] = 1; toast(`Neues Höchstgewicht: ${ex.name} ${kgf(st.kg)} kg`, 'pr'); }
         else if (st.kg === pb.top && (st.reps || 0) > pb.reps && !ui.prSeen[it.id + 'w' + st.reps]) { ui.prSeen[it.id + 'w' + st.reps] = 1; toast(`Wdh.-Rekord: ${ex.name} ${kgf(st.kg)} kg × ${st.reps}`, 'pr'); }
       }
@@ -1802,8 +1831,9 @@
       const next = nextWorkLabel(s, it, i);
       // Coach im Satz: fallen die Wdh. gegenüber Satz 1 um 30 % oder mehr, gibt es 30 s mehr Pause
       let restSec = it.rest, note = '';
-      const s1 = it.sets[0];
-      if (S.settings.coach && ex.kind === 'kraft' && i > 0 && s1.done && s1.reps && (st.kg || 0) === (s1.kg || 0) && (s1.reps - st.reps) / s1.reps >= 0.3 && next && next.itemId === it.id) {
+      const s1 = it.sets.find(x => !x.w);
+      if (st.w) { restSec = Math.min(it.rest, 45); note = 'Kurze Pause nach dem Aufwärmen'; }
+      else if (S.settings.coach && ex.kind === 'kraft' && s1 && st !== s1 && s1.done && s1.reps && (st.kg || 0) === (s1.kg || 0) && (s1.reps - st.reps) / s1.reps >= 0.3 && next && next.itemId === it.id) {
         restSec = it.rest + 30;
         note = `+30 s, weil die Wdh. von ${s1.reps} auf ${st.reps} gefallen sind`;
       }
@@ -1812,7 +1842,7 @@
     },
     bump: d => {
       const it = findItem(d.item); if (!it) return;
-      for (const st of it.sets) if (!st.done) st.kg = Math.round(((st.kg || 0) + S.settings.step) * 100) / 100;
+      for (const st of it.sets) if (!st.done && !st.w) st.kg = Math.round(((st.kg || 0) + S.settings.step) * 100) / 100;
       ui.bumped[it.id] = true;
       commit([logDoc(curSession().date)]); render();
     },
@@ -1875,6 +1905,8 @@
       openSheet(`<div class="sheet-head"><h2 class="display l">Training gespeichert</h2></div>
         <div class="kpis"><div class="kpi"><span>Dauer</span>${s.start ? `<b data-count="${minutes(s.end - s.start)}">0</b>` : '<b>–</b>'}<small>min</small></div><div class="kpi"><span>Sätze</span><b data-count="${tot.sets}">0</b><small>von ${tot.planned}</small></div><div class="kpi"><span>Volumen</span><b data-count="${Math.round(tot.vol)}">0</b><small>kg</small></div></div>
         ${prs.length ? `<div class="section"><p class="eyebrow">Neue Rekorde</p><div class="list">${prs.map(prRow).join('')}</div></div>` : '<p class="hint">Heute keine neuen Rekorde. Die zählen ab dem zweiten Training einer Übung.</p>'}
+        ${IS_CLAUDE ? '' : `<button class="btn btn-block" type="button" data-act="exportJson">${ic('check', 's')} Backup sichern (z. B. in iCloud Drive)</button>
+          <p class="hint small" style="margin-top:-8px">Deine Trainings liegen nur auf diesem iPhone. Ein Tipp sichert alles als Datei.</p>`}
         <button class="btn btn-primary btn-block" type="button" data-act="finishDone">Fertig</button>`);
       $('#sheetRoot .sheet').classList.add('celebrate');
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) for (const el of $$('#sheetRoot [data-count]')) el.textContent = nf(Number(el.dataset.count));
@@ -1978,10 +2010,17 @@
       if (!n) ex.rest = rs;
       commit([STAMM]); render(); toast(`Pause für ${ex.name} auf ${clock(rs)} gesetzt`);
     },
+    addWarmup: d => {
+      const s = curSession(); const it = findItem(d.item); if (!it) return;
+      const wu = warmupFor(it, s); if (!wu) return;
+      it.sets.unshift(...wu.map(w => ({ kg: w.kg, reps: w.reps, rir: null, done: false, w: 1, t: 1 })));
+      ui.activeSet[it.id] = 0;
+      commit([logDoc(s.date)]); render();
+    },
     coachKg: d => {
       const it = findItem(d.item); if (!it) return;
       const kg = Number(d.kg);
-      for (const st of it.sets) if (!st.done) st.kg = kg;
+      for (const st of it.sets) if (!st.done && !st.w) st.kg = kg;
       ui.bumped[it.id] = true;
       commit([logDoc(curSession().date)]); render();
     },
@@ -2043,9 +2082,11 @@
       });
     },
     exportJson: () => {
+      const data = JSON.stringify({ app: 'TrainigsGumpel', version: 1, exportiert: new Date().toISOString(), daten: S }, null, 1);
+      // Teilen-Menü zuerst öffnen (braucht den Tipp als Auslöser), danach speichern
+      saveFile(`trainigsgumpel-backup-${today()}.json`, data, 'application/json');
       S.settings.lastBackup = today();
       commit([STAMM]);
-      saveFile(`trainigsgumpel-backup-${today()}.json`, JSON.stringify({ app: 'TrainigsGumpel', version: 1, exportiert: new Date().toISOString(), daten: S }, null, 1), 'application/json');
       later();
     },
     exportCsv: () => saveFile(`trainigsgumpel-log-${today()}.csv`, buildCsv(), 'text/csv'),
