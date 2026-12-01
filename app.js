@@ -88,7 +88,7 @@
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
   /* Logo von Lucas (logo.webp, daraus icon-192.png usw.) */
   const MARK = '<img class="mark" src="icon-192.png" alt="" width="34" height="34">';
-  const APP_VERSION = '1.5';
+  const APP_VERSION = '1.6';
   const IS_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
   const DEVICES = ['Laufband', 'Fahrrad', 'Crosstrainer', 'Stepper', 'Rudergerät'];
 
@@ -2153,6 +2153,10 @@
     const el = $('#elapsed');
     if (el) { const s = curSession(); if (s && s.start) el.textContent = clock((Date.now() - s.start) / 1000); }
   }, 1000);
+
+  /* Kein Zoomen mit zwei Fingern (iPhone ignoriert user-scalable=no teilweise, deshalb die Gesten abfangen) */
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
 
   /* ===================== Start ===================== */
   if (!IS_CLAUDE) {
